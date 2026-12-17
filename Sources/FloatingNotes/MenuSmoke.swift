@@ -4,6 +4,7 @@ import AppKit
 extension App {
     // Run inside the bundled process to exercise the real launch and termination paths.
     func checkMenu() {
+        guard defaults !== UserDefaults.standard else { exit(6) }
         guard let menu = status.menu, status.button?.image != nil,
               NSApp.activationPolicy() == .accessory, panels.isEmpty else { exit(1) }
         menuNeedsUpdate(menu)

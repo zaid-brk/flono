@@ -7,7 +7,15 @@ final class App: NSObject, NSApplicationDelegate {
     var store: Store!
     var panels = [Panel]()
     weak var lastFocused: Panel?
-    var previous: CGRect?
+    var previous: CGRect? {
+        get {
+            guard let string = defaults.string(forKey: "lastPanelFrame") else { return nil }
+            let rect = NSRectFromString(string)
+            return rect.isEmpty || rect.isInfinite ? nil : rect
+        }
+        set { defaults.set(newValue.map(NSStringFromRect), forKey: "lastPanelFrame") }
+    }
+    private var smokeDirectory: URL?
     var started = false
     var defaults = UserDefaults.standard
     var background: Tint {
@@ -28,10 +36,14 @@ final class App: NSObject, NSApplicationDelegate {
                 let name = Bundle.main.bundleIdentifier == "com.zaidbrk.FloatingNotes.preview"
                     ? "FloatingNotes-Preview" : "FloatingNotes-QA"
                 root = FileManager.default.temporaryDirectory.appending(path: name)
+                defaults = UserDefaults(suiteName: "com.zaidbrk." + name)!
             }
             #if DEBUG
             if CommandLine.arguments.contains("--smoke-test") {
-                root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+                let id = UUID().uuidString
+                root = FileManager.default.temporaryDirectory.appending(path: id)
+                defaults = UserDefaults(suiteName: id)!
+                smokeDirectory = root
                 DispatchQueue.main.async { self.checkMenu() }
             }
             #endif
@@ -51,13 +63,24 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func cleanSmokeFixture() {
+        guard let root = smokeDirectory else { return }
+        defaults.removePersistentDomain(forName: root.lastPathComponent)
+        try? FileManager.default.removeItem(at: root)
+    }
+
     func show(_ error: Error) { NSAlert(error: error).runModal() }
 
     @objc func toggle() {
         if panels.contains(where: { $0.isVisible }) {
             guard panels.allSatisfy({ $0.flush() }) else { return }
-            let order = NSApp.orderedWindows.compactMap { $0 as? Panel }
+            let order = NSApp.orderedWindows.compactMap { $0 as? Panel }.filter { panels.contains($0) }
             if order.count == panels.count { panels = order.reversed() }
+            if let lastFocused, let index = panels.firstIndex(of: lastFocused) {
+                panels.remove(at: index)
+                panels.append(lastFocused)
+            }
+            previous = panels.last?.frame
             panels.forEach { $0.orderOut(nil) }
             return
         }
@@ -74,25 +97,18 @@ final class App: NSObject, NSApplicationDelegate {
         }
 
         for panel in panels {
-            panel.setFrame(fit(panel.frame), display: true)
+            panel.setFrame(placement.fit(panel.frame), display: true)
             panel.orderFrontRegardless()
         }
         panels.last?.makeKeyAndOrderFront(nil)
         return true
     }
 
-    func fit(_ rect: CGRect) -> CGRect {
-        guard let screen = NSScreen.screens.max(by: { overlap($0, rect) < overlap($1, rect) }),
-              let target = overlap(screen, rect) > 0 ? screen : NSScreen.main else { return rect }
-        let area = target.visibleFrame
-        let width = min(rect.width, area.width), height = min(rect.height, area.height)
-        return CGRect(x: max(area.minX, min(rect.minX, area.maxX-width)),
-                      y: max(area.minY, min(rect.minY, area.maxY-height)), width: width, height: height)
-    }
-
-    private func overlap(_ screen: NSScreen, _ rect: CGRect) -> CGFloat {
-        let part = screen.visibleFrame.intersection(rect)
-        return part.isNull ? 0 : part.width * part.height
+    private var placement: Placement {
+        let screens = NSScreen.screens
+        let active = screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        return Placement(screens: screens.map(\.visibleFrame),
+                         fallback: active?.visibleFrame ?? CGRect(x: 0, y: 0, width: 400, height: 440))
     }
 
     @objc func newNote() {
@@ -105,15 +121,18 @@ final class App: NSObject, NSApplicationDelegate {
             panel.makeKeyAndOrderFront(nil)
             return
         }
-        let center = NSScreen.main?.visibleFrame ?? .zero
-        let initial = CGRect(x: center.midX-200, y: center.midY-220, width: 400, height: 440)
-        let frame = note.frame ?? panels.last?.frame.offsetBy(dx: 24, dy: -24) ?? previous ?? initial
-        let panel = Panel(note, store: store, frame: fit(frame))
+        let layout = placement
+        let center = layout.fallback
+        let initial = CGRect(x: center.midX - 200, y: center.midY - 220, width: 400, height: 440)
+        let anchor = lastFocused?.frame ?? panels.last?.frame ?? previous ?? initial
+        let frame = layout.place(note.frame ?? anchor, avoiding: panels.map(\.frame))
+        let panel = Panel(note, store: store, frame: frame)
         panel.apply(background)
         panel.didFocus = { [weak self, weak panel] in self?.lastFocused = panel }
         panel.report = { [weak self] in self?.show($0) }
         panel.didClose = { [weak self, weak panel] in
             self?.previous = panel?.frame
+            if self?.lastFocused === panel { self?.lastFocused = nil }
             self?.panels.removeAll { $0 === panel }
         }
         panels.append(panel)
@@ -122,13 +141,20 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
+        let layout = placement
+        var occupied = [CGRect]()
         for panel in panels {
-            panel.setFrame(fit(panel.frame), display: true)
+            let adjusted = layout.place(panel.frame, avoiding: occupied)
+            panel.setFrame(adjusted, display: true)
+            occupied.append(adjusted)
         }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        panels.allSatisfy { $0.flush() } ? .terminateNow : .terminateCancel
+        if let frame = lastFocused?.frame ?? panels.last?.frame { previous = frame }
+        guard panels.allSatisfy({ $0.flush() }) else { return .terminateCancel }
+        cleanSmokeFixture()
+        return .terminateNow
     }
 }
 

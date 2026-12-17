@@ -14,6 +14,9 @@ final class DraftTests: XCTestCase {
     @MainActor private func launch(_ path: URL) throws -> App {
         _ = NSApplication.shared
         let app = App()
+        let suite = UUID().uuidString
+        app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         app.store = try Store(url: path)
         app.toggle()
         return app
