@@ -17,8 +17,9 @@ func matching(_ notes: [Note], _ query: String) -> [Note] {
 }
 
 /// A floating list of notes. Type to filter, arrows to move, Return to open, Escape to go back.
-/// It shows either the saved notes or the recently deleted ones.
+/// It shows the saved notes, only the archived ones, or the recently deleted ones.
 final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
+    enum Kind { case saved, archived, deleted }
     private static let top: CGFloat = 50
     private static let row: CGFloat = 34
     private static let bottom: CGFloat = 8
@@ -38,7 +39,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     private let scroll = NSScrollView()
     private var all = [Note]()
     private(set) var shown = [Note]()
-    private(set) var trash = false
+    private(set) var kind = Kind.saved
+    var trash: Bool { kind == .deleted }
     var choose: ((Note) -> Void)?
     var cancel: (() -> Void)?
     var erase: (([Note]) -> Void)?
@@ -119,15 +121,19 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         emptyButton.nextKeyView = filter
     }
 
-    func show(_ notes: [Note], trash: Bool, at frame: CGRect) {
+    func show(_ notes: [Note], _ kind: Kind, at frame: CGRect) {
         all = notes
-        self.trash = trash
-        title = trash ? "Recently Deleted" : "Notes"
-        let hint = trash ? "Find a deleted note" : "Find a note"
+        self.kind = kind
+        let (name, hint, label) = switch kind {
+        case .saved: ("Notes", "Find a note", "Saved notes")
+        case .archived: ("Archived", "Find an archived note", "Archived notes")
+        case .deleted: ("Recently Deleted", "Find a deleted note", "Recently deleted notes")
+        }
+        title = name
         filter.placeholderAttributedString = NSAttributedString(string: hint, attributes: [
             .font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.secondaryLabelColor])
         filter.setAccessibilityLabel(hint)
-        table.setAccessibilityLabel(trash ? "Recently deleted notes" : "Saved notes")
+        table.setAccessibilityLabel(label)
         filter.stringValue = ""
         dots.forEach { $0.state = .off; $0.isHidden = trash }
         setFrame(frame, display: false)
@@ -151,10 +157,15 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         let color = dots.first { $0.state == .on }?.accent
         let searching = !filter.stringValue.allSatisfy(\.isWhitespace)
         shown = matching(all, filter.stringValue)
-            .filter { (color == nil || $0.accent == color) && (trash || searching || !$0.archived) }
+            .filter { (color == nil || $0.accent == color) && (kind != .saved || searching || !$0.archived) }
         table.reloadData()
-        emptyLabel.stringValue = all.isEmpty ? (trash ? "Nothing deleted" : "No saved notes")
-            : searching || color != nil ? "No matches" : "Only archived notes"
+        emptyLabel.stringValue = if all.isEmpty {
+            switch kind {
+            case .saved: "No saved notes"
+            case .archived: "Nothing archived"
+            case .deleted: "Nothing deleted"
+            }
+        } else { searching || color != nil ? "No matches" : "Only archived notes" }
         emptyLabel.isHidden = !shown.isEmpty
         scroll.isHidden = shown.isEmpty
         let buttons = trash && !all.isEmpty

@@ -1,4 +1,5 @@
 import AppKit
+import SQLite3
 import XCTest
 @testable import FloatingNotes
 
@@ -99,6 +100,45 @@ final class FilingTests: XCTestCase {
         XCTAssertEqual(titles(app), ["Plain"])
         app.list.filter.currentEditor()?.insertText("put")
         XCTAssertEqual(titles(app), ["Put away"])
+    }
+
+    @MainActor func testArchivedHasItsOwnList() throws {
+        let app = try launch([note("Plain"), note("Newer", age: 2, archived: true),
+                              note("Older", age: 3, archived: true, accent: .sky)])
+        let menu = NSMenu()
+        app.menuNeedsUpdate(menu)
+        try choose("Archived", in: menu.items)
+        XCTAssertEqual(titles(app), ["Newer", "Older"])
+        XCTAssertTrue(app.list.restoreButton.isHidden)
+        try XCTUnwrap(app.list.dots.first { $0.accent == .sky }).performClick(nil)
+        XCTAssertEqual(titles(app), ["Older"])
+        app.list.filter.currentEditor()?.doCommand(by: #selector(NSResponder.insertNewline))
+        let opened = try XCTUnwrap(app.panels.last)
+        XCTAssertEqual(opened.note.title, "Older")
+        opened.toggleArchived()
+        app.showArchived()
+        XCTAssertEqual(titles(app), ["Newer"])
+        try app.store.erase(app.store.load())
+        app.showArchived()
+        XCTAssertEqual(app.list.emptyLabel.stringValue, "Nothing archived")
+    }
+
+    @MainActor func testFailedArchiveKeepsTheNoteOpenAndUnchanged() throws {
+        let app = try launch()
+        let panel = try XCTUnwrap(app.panels.first)
+        panel.editor.string = "Stay"
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil), SQLITE_OK)
+        var errors = 0
+        panel.report = { _ in errors += 1 }
+        panel.toggleArchived()
+        XCTAssertEqual(errors, 1)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(panel.note.archived || panel.note.saved)
+        XCTAssertEqual(panel.current.text, "Stay")
+        XCTAssertEqual(sqlite3_exec(db, "ROLLBACK", nil, nil, nil), SQLITE_OK)
     }
 
     @MainActor func testDotsFilterByColorAndClearOnASecondClick() throws {

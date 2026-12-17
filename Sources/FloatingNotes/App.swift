@@ -242,12 +242,20 @@ final class App: NSObject, NSApplicationDelegate {
         return all.filter { $0.daysLeft()! > 0 }.sorted { $0.deleted! > $1.deleted! }
     }
 
-    @objc func showList() { present(trash: false) }
-    @objc func showDeleted() { present(trash: true) }
+    @objc func showList() { present(.saved) }
+    @objc func showArchived() { present(.archived) }
+    @objc func showDeleted() { present(.deleted) }
 
-    private func present(trash: Bool) {
+    private func present(_ kind: NotesList.Kind) {
+        let trash = kind == .deleted
         let notes: [Note]
-        do { notes = try trash ? deletedNotes() : savedNotes() } catch { return show(error) }
+        do {
+            notes = switch kind {
+            case .saved: try savedNotes()
+            case .archived: try savedNotes().filter(\.archived)
+            case .deleted: try deletedNotes()
+            }
+        } catch { return show(error) }
         let origin = panels.first { $0.isKeyWindow }
         let layout = placement
         let size = NotesList.fullSize(trash: trash)
@@ -264,7 +272,7 @@ final class App: NSObject, NSApplicationDelegate {
             self?.list.orderOut(nil)
             if let origin, origin.isVisible { origin.makeKeyAndOrderFront(nil) } else { self?.returnFocus() }
         }
-        list.show(notes, trash: trash, at: layout.fit(CGRect(x: around.midX - size.width / 2, y: top - size.height,
+        list.show(notes, kind, at: layout.fit(CGRect(x: around.midX - size.width / 2, y: top - size.height,
                                                width: size.width, height: size.height)))
     }
 
@@ -400,6 +408,7 @@ extension App: NSMenuDelegate {
             }
         } catch { show(error) }
         _ = item("All Notes", #selector(showList), key: "k")
+        _ = item("Archived", #selector(showArchived))
         _ = item("Recently Deleted", #selector(showDeleted))
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Flono", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
