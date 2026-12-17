@@ -215,6 +215,29 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(font(editor, 5)?.pointSize, 15)
     }
 
+    @MainActor func testChangesStartingInsideAMarkTakeAllOfIt() throws {
+        for (key, expected) in [("", "one"), ("X", "Xone")] {
+            let editor = try open().editor
+            type("[] one", in: editor)
+            editor.setSelectedRange(NSRange(location: 1, length: 1))
+            if key.isEmpty { editor.deleteBackward(nil) } else { type(key, in: editor) }
+            XCTAssertEqual(editor.string, expected)
+            XCTAssertNil(editor.format)
+        }
+    }
+
+    @MainActor func testReturnBeforeTheWordsKeepsTheItem() throws {
+        let editor = try open().editor
+        type("[] one", in: editor)
+        let id = editor.format?.items.first?.id
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        type("\n", in: editor)
+        XCTAssertEqual(editor.string, "\u{2610} \n\u{2610} one")
+        XCTAssertEqual(editor.format?.items.last?.id, id)
+        XCTAssertNotEqual(editor.format?.items.first?.id, id)
+        XCTAssertEqual(editor.selectedRange().location, 5)
+    }
+
     @MainActor func testPasteBringsNoStyles() throws {
         let editor = try open().editor
         let board = NSPasteboard(name: .init(UUID().uuidString))

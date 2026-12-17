@@ -360,6 +360,14 @@ final class Editor: NSTextView, NSTextStorageDelegate {
             // Return on an empty item ends the list.
             if range.length == 0, words.allSatisfy(\.isNewline) { return setMark(nil) }
             typingAttributes[.item] = nil
+            // At the start of the words, the new empty item goes above, so this item keeps its identity.
+            if range == NSRange(location: line.location + 2, length: 0) {
+                super.insertText((mark.isBox ? Mark.open : mark).prefix + "\n",
+                                 replacementRange: NSRange(location: line.location, length: 0))
+                // It took on the attributes of the box it was put in front of, identity included.
+                storage.removeAttribute(.item, range: NSRange(location: line.location, length: 1))
+                return restyle()
+            }
             return super.insertText("\n" + (mark.isBox ? Mark.open : mark).prefix, replacementRange: range)
         }
         let heading = isHeading(line)
@@ -382,19 +390,25 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         super.deleteBackward(sender)
     }
 
-    /// Joining a list line to the one above also removes its mark, which would be stray in the middle of a line.
+    /// A change may not split a mark from its line. Joining a list line to the one above removes its mark,
+    /// which would be stray in the middle of a line, and a change starting inside a mark takes all of it.
     override func shouldChangeText(in range: NSRange, replacementString string: String?) -> Bool {
-        guard !exact, let string, range.length > 0, history?.isUndoing != true, history?.isRedoing != true else {
+        guard !exact, let string, history?.isUndoing != true, history?.isRedoing != true else {
             return super.shouldChangeText(in: range, replacementString: string)
         }
-        let line = line(at: range.upperBound), inside = range.upperBound - line.location
-        let clean = inside == 0 && (string.last?.isNewline == true
-            || (string.isEmpty && self.line(at: range.location).location == range.location))
-        guard inside < 2, !clean, mark(in: line) != nil else {
+        let first = line(at: range.location)
+        let start = mark(in: first) != nil && range.location == first.location + 1 ? first.location : range.location
+        var end = range.upperBound
+        let last = line(at: end), inside = end - last.location
+        let clean = inside == 0 && (string.last?.isNewline == true || (string.isEmpty && first.location == start))
+        if range.length > 0 || start != range.location, inside < 2, !clean, mark(in: last) != nil {
+            end = last.location + 2
+        }
+        guard start != range.location || end != range.upperBound else {
             return super.shouldChangeText(in: range, replacementString: string)
         }
-        replace(NSUnionRange(range, NSRange(location: line.location, length: 2)), with: string)
-        setSelectedRange(NSRange(location: range.location + string.utf16.count, length: 0))
+        replace(NSRange(location: start, length: end - start), with: string)
+        setSelectedRange(NSRange(location: start + string.utf16.count, length: 0))
         return false
     }
 
