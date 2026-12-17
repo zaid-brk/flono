@@ -49,7 +49,7 @@ final class DeleteTests: XCTestCase {
         let panel = try XCTUnwrap(app.panels.last)
         panel.editor.string = "Keep me"
         panel.titleField.stringValue = "Title"
-        panel.ribbon.choose?()
+        panel.chooseAccent(swatches(in: panel.accentMenu())[1])
         let purple = NSMenuItem()
         purple.representedObject = Tint.purple
         panel.chooseColor(purple)

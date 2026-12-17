@@ -36,13 +36,13 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     @objc func chooseTint(_ sender: NSMenuItem) {
-        guard let choice = Tint(rawValue: sender.title) else { return }
+        guard let choice = sender.representedObject as? Tint else { return }
         defaults.set(choice.rawValue, forKey: "backgroundTint")
         paint()
     }
 
     var opacity: Double {
-        defaults.object(forKey: "backgroundOpacity") as? Double ?? Tint.defaultOpacity
+        max(Tint.lowestOpacity, defaults.object(forKey: "backgroundOpacity") as? Double ?? Tint.defaultOpacity)
     }
 
     @objc func changeOpacity(_ sender: NSSlider) {
@@ -376,14 +376,10 @@ extension App: NSMenuDelegate {
         }
         if toast.isVisible { item("Undo Delete", #selector(Toast.undoPressed)).target = toast }
         let colors = NSMenu()
-        for choice in Tint.allCases {
-            let entry = colors.addItem(withTitle: choice.rawValue, action: #selector(chooseTint), keyEquivalent: "")
-            entry.target = self
-            entry.state = background == choice ? .on : .off
-            entry.image = choice.swatch
-        }
+        colors.addGrid(Tint.allCases, columns: 6, chosen: background, target: self, action: #selector(chooseTint),
+                       swatch: \.swatch)
         menu.addItem(withTitle: "Background Tint", action: nil, keyEquivalent: "").submenu = colors
-        let slider = NSSlider(value: opacity, minValue: 0.15, maxValue: 1, target: self, action: #selector(changeOpacity))
+        let slider = NSSlider(value: opacity, minValue: Tint.lowestOpacity, maxValue: 1, target: self, action: #selector(changeOpacity))
         slider.frame = CGRect(x: 14, y: 2, width: 172, height: 24)
         slider.setAccessibilityLabel("Background opacity")
         let holder = NSView(frame: CGRect(x: 0, y: 0, width: 200, height: 28))

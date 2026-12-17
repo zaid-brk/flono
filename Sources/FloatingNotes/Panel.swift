@@ -168,7 +168,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         ribbon.frame = CGRect(x: bounds.width - 28 - Ribbon.size.width, y: bounds.height - Ribbon.size.height,
                               width: Ribbon.size.width, height: Ribbon.size.height)
         ribbon.autoresizingMask = [.minXMargin, .minYMargin]
-        ribbon.choose = { [weak self] in self?.changeAccent() }
+        ribbon.choose = { [weak self] in self?.pickAccent() }
         surface.addSubview(ribbon)
         paintAccent()
 
@@ -222,15 +222,10 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     }
 
     /// Shown on right-click.
-    private func colorMenu() -> NSMenu {
+    func colorMenu() -> NSMenu {
         let menu = NSMenu(title: "Note Color")
-        for tint in Tint.allCases {
-            let item = menu.addItem(withTitle: tint.rawValue, action: #selector(chooseColor), keyEquivalent: "")
-            item.representedObject = tint
-            item.image = tint.swatch
-            item.state = note.tint == tint ? .on : .off
-            item.target = self
-        }
+        menu.addGrid(Tint.allCases, columns: 6, chosen: note.tint, target: self, action: #selector(chooseColor),
+                     swatch: \.swatch)
         menu.addItem(.separator())
         let item = menu.addItem(withTitle: "Use Default", action: #selector(chooseColor), keyEquivalent: "")
         item.state = note.tint == nil ? .on : .off
@@ -316,8 +311,20 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         editor.insertionPointColor = note.accent.color
     }
 
-    private func changeAccent() {
-        note.accent = note.accent.next
+    func accentMenu() -> NSMenu {
+        let menu = NSMenu(title: "Bookmark Color")
+        menu.addGrid(Accent.allCases, columns: 5, chosen: note.accent, target: self, action: #selector(chooseAccent),
+                     swatch: { .swatch($0.color) })
+        return menu
+    }
+
+    private func pickAccent() {
+        accentMenu().popUp(positioning: nil, at: CGPoint(x: 0, y: -4), in: ribbon)
+    }
+
+    @objc func chooseAccent(_ sender: NSMenuItem) {
+        guard let choice = sender.representedObject as? Accent else { return }
+        note.accent = choice
         paintAccent()
         changed()
     }
