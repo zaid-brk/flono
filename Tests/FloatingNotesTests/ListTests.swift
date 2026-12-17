@@ -85,6 +85,24 @@ final class ListTests: XCTestCase {
         XCTAssertEqual(app.panels.count, 1)
     }
 
+    @MainActor func testCommandKShowsUnsavedEditsAndEscapeReturnsToTheSameNote() throws {
+        let app = try launch([])
+        defer { app.panels.forEach { $0.orderOut(nil) } }
+        app.open(note("", "old words", age: 5))
+        let panel = try XCTUnwrap(app.panels.last)
+        XCTAssertTrue(panel.flush())
+        panel.editor.string = "new words"
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, characters: "k", charactersIgnoringModifiers: "k",
+            isARepeat: false, keyCode: 40))
+        XCTAssertTrue(panel.performKeyEquivalent(with: key))
+        XCTAssertTrue(app.list.isKeyWindow)
+        XCTAssertEqual(app.list.shown.map(\.text), ["new words"])
+        press(#selector(NSResponder.cancelOperation), in: app.list)
+        XCTAssertTrue(panel.isKeyWindow)
+        XCTAssertTrue(panel.firstResponder === panel.editor)
+    }
+
     @MainActor func testEmptyStates() throws {
         let app = try launch([])
         defer { app.panels.forEach { $0.orderOut(nil) } }
