@@ -121,10 +121,15 @@ final class Panel: NSPanel, NSTextViewDelegate, NSWindowDelegate {
         note.cursor = editor.selectedRange().location
     }
 
+    // An unsaved note holding only spaces or line breaks counts as empty.
+    private var isBlankDraft: Bool {
+        !note.saved && editor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     func flush(save: Bool = false, discard: Bool = false) -> Bool {
         snapshot()
         var value = note
-        if discard { value.text = "" }
+        if discard || (save && isBlankDraft) { value.text = "" }
         if save && !value.text.isEmpty { value.saved = true }
         do {
             try store.flush(value)
@@ -141,7 +146,8 @@ final class Panel: NSPanel, NSTextViewDelegate, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if note.saved || editor.string.isEmpty { return flush() }
+        if note.saved { return flush() }
+        if isBlankDraft { return flush(discard: true) }
         switch askBeforeClosing() {
         case .save: return flush(save: true)
         case .discard: return flush(discard: true)

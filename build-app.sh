@@ -25,4 +25,5 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$app"
+# A real identity lets macOS keep the Accessibility permission across rebuilds.
+codesign --force --sign "${CODESIGN_IDENTITY:--}" "$app"

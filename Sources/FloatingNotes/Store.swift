@@ -15,6 +15,20 @@ struct StorageError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// Claims a notes folder for this process. Returns false when another copy of the app already has it.
+/// Two copies would both answer the shortcut and overwrite each other's drafts.
+func claim(_ folder: URL) throws -> Bool {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let file = open(folder.appending(path: "lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+    guard file >= 0 else { throw StorageError(message: "Cannot open the notes folder.") }
+    // Stays open on success. The system releases it when the process ends, even after a crash.
+    if flock(file, LOCK_EX | LOCK_NB) == 0 { return true }
+    let reason = errno
+    close(file)
+    guard reason == EWOULDBLOCK else { throw StorageError(message: "Cannot lock the notes folder.") }
+    return false
+}
+
 // Each row is independently replaceable. Only the store queue touches the connection.
 final class Store {
     private let queue = DispatchQueue(label: "notes.database")

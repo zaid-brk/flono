@@ -14,6 +14,9 @@ final class DraftTests: XCTestCase {
     @MainActor private func launch(_ path: URL) throws -> App {
         _ = NSApplication.shared
         let app = App()
+        let suite = UUID().uuidString
+        app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         app.store = try Store(url: path)
         app.toggle()
         return app
@@ -48,6 +51,50 @@ final class DraftTests: XCTestCase {
         editing.editor.string = "Edited"
         editing.requestClose()
         XCTAssertEqual(try app.store.load().first?.text, "Edited")
+    }
+
+    @MainActor func testBlankDraftClosesWithoutAsking() throws {
+        let app = try launch(url)
+        var asked = 0
+        for (text, close) in [("", "x"), (" \n\t ", "x"), (" \n", "save")] {
+            app.newNote()
+            let panel = try XCTUnwrap(app.panels.last)
+            panel.askBeforeClosing = { asked += 1; return .cancel }
+            panel.editor.string = text
+            XCTAssertTrue(panel.flush())
+            close == "x" ? panel.requestClose() : panel.saveAndExit()
+            XCTAssertFalse(panel.isVisible)
+        }
+        XCTAssertEqual(asked, 0)
+        XCTAssertTrue(try app.store.load().isEmpty)
+        app.panels.forEach { $0.orderOut(nil) }
+    }
+
+    func testSecondCopyCannotClaimTheSameNotes() throws {
+        XCTAssertTrue(try claim(url))
+        XCTAssertFalse(try claim(url))
+        let other = url.appending(path: "other")
+        XCTAssertTrue(try claim(other))
+    }
+
+    @MainActor func testThreeNotesKeepStackingOrder() throws {
+        let app = try launch(url)
+        app.newNote()
+        app.newNote()
+        let notes = app.panels
+        defer { notes.forEach { $0.orderOut(nil) } }
+        notes[0].makeKeyAndOrderFront(nil)
+        notes[1].makeKeyAndOrderFront(nil)
+        func stack() -> [Int] {
+            let mine = notes.map(\.windowNumber)
+            return (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue).filter(mine.contains)
+        }
+        let expected = [notes[1], notes[0], notes[2]].map(\.windowNumber)
+        XCTAssertEqual(stack(), expected)
+        app.toggle()
+        XCTAssertEqual(stack(), [])
+        app.toggle()
+        XCTAssertEqual(stack(), expected)
     }
 
     @MainActor func testMenuTargetsFocusedNote() throws {
