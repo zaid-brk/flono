@@ -1,0 +1,92 @@
+import AppKit
+
+/// Every shortcut in one place. Never takes the keyboard, so it can stay open next to a note while typing.
+final class CheatSheet: FloatingPanel {
+    override var canBecomeKey: Bool { false }
+
+    static let groups: [(String, [(String, String)])] = [
+        ("Format as you type", [
+            ("# and a space", "Heading"),
+            ("- and a space", "Bulleted list"),
+            ("[] and a space", "Checklist"),
+            ("Return on an empty item", "End the list"),
+            ("\u{2318}Z right after", "Keep what you typed"),
+        ]),
+        ("Text", [
+            ("\u{2318}B", "Bold"),
+            ("\u{2318}Return", "Check or uncheck an item"),
+            ("\u{2318}Z, \u{21E7}\u{2318}Z", "Undo, redo"),
+            ("Right-click", "Format, colors, tags and more"),
+        ]),
+        ("Notes", [
+            ("\u{2318}N", "New note"),
+            ("\u{2318}S", "Save and close"),
+            ("\u{2318}W", "Close"),
+            ("\u{2318}M or double-click the top", "Collapse or expand"),
+            ("\u{2318}Delete, outside the text", "Delete note"),
+            ("Click the bookmark", "Bookmark color"),
+        ]),
+        ("All Notes", [
+            ("\u{2318}K", "Open the list"),
+            ("\u{2191} \u{2193} and Return", "Pick a note"),
+            ("#school", "Only notes with that tag"),
+            ("Click a dot", "Only that bookmark color"),
+            ("Esc", "Back to the note"),
+        ]),
+        ("Anywhere", [
+            ("", "Show or hide notes"),
+            ("Services, New Flono Note", "Capture selected text"),
+            ("\u{2318}/ in a note", "This cheat sheet"),
+        ]),
+    ]
+
+    let closeButton = TabButton()
+    private let toggleKeys = CheatSheet.label("", .labelColor, .medium)
+
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 400, height: 100))
+        title = "Cheat Sheet"
+        var y: CGFloat = 18
+        func place(_ view: NSView, _ x: CGFloat, _ width: CGFloat) {
+            view.frame = CGRect(x: x, y: y, width: width, height: 18)
+            view.autoresizingMask = [.maxYMargin]
+            surface.addSubview(view)
+        }
+        for (name, rows) in Self.groups.reversed() {
+            for (keys, meaning) in rows.reversed() {
+                let left = keys.isEmpty ? toggleKeys : Self.label(keys, .labelColor, .medium)
+                place(left, 20, 184)
+                place(Self.label(meaning, .labelColor, .regular), 208, 176)
+                y += 20
+            }
+            y += 3
+            place(Self.label(name, .secondaryLabelColor, .semibold), 20, 300)
+            y += 30
+        }
+        setContentSize(CGSize(width: 400, height: y - 2))
+        closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        closeButton.isBordered = false
+        closeButton.contentTintColor = .secondaryLabelColor
+        closeButton.target = self
+        closeButton.action = #selector(dismiss)
+        closeButton.frame = CGRect(x: frame.width - 36, y: frame.height - 36, width: 24, height: 24)
+        surface.addSubview(closeButton)
+        isMovableByWindowBackground = true
+    }
+
+    private static func label(_ words: String, _ color: NSColor, _ weight: NSFont.Weight) -> NSTextField {
+        let label = NSTextField(labelWithString: words)
+        label.font = .systemFont(ofSize: 12, weight: weight)
+        label.textColor = color
+        return label
+    }
+
+    func show(_ binding: Binding, at frame: CGRect) {
+        toggleKeys.stringValue = binding == .off ? "Menu bar icon" : binding.rawValue
+        setFrame(frame, display: true)
+        orderFrontRegardless()
+    }
+
+    @objc func dismiss() { orderOut(nil) }
+}

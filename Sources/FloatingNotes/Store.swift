@@ -23,6 +23,8 @@ struct Note: Codable, Equatable {
     var archived = false
     /// Lowercase, without the # and without spaces.
     var tags = [String]()
+    /// Bold, headings and checklist items. Plain notes have none.
+    var format: Format?
 
     /// Reads typed tags. A comma or # starts another one, and a space inside a tag becomes a hyphen.
     static func tags(in words: String) -> [String] {
@@ -70,6 +72,7 @@ extension Note {
         pinned = try box.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         archived = try box.decodeIfPresent(Bool.self, forKey: .archived) ?? false
         tags = try box.decodeIfPresent([String].self, forKey: .tags) ?? []
+        format = try box.decodeIfPresent(Format.self, forKey: .format)
     }
 }
 
