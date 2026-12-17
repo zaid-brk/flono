@@ -74,6 +74,18 @@ final class Ribbon: NSView {
     required init?(coder: NSCoder) { fatalError("Not used") }
 
     override var mouseDownCanMoveWindow: Bool { false }
+    // Reachable with Tab, but a click must not take the cursor out of the text.
+    override var acceptsFirstResponder: Bool { NSApp.currentEvent?.type != .leftMouseDown }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { bounds.fill() }
+    override func keyDown(with event: NSEvent) {
+        switch event.charactersIgnoringModifiers {
+        case "\r", " ": choose?()
+        case "\t": window?.selectNextKeyView(nil)
+        case "\u{19}": window?.selectPreviousKeyView(nil)
+        default: super.keyDown(with: event)
+        }
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { choose?() }
     override func accessibilityPerformPress() -> Bool { choose?(); return true }
@@ -103,6 +115,8 @@ final class QuietButton: NSButton {
         }
     }
     override var acceptsFirstResponder: Bool { true }
+    // Buttons normally join the Tab order only with Full Keyboard Access on.
+    override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
     override func becomeFirstResponder() -> Bool { focused = true; return super.becomeFirstResponder() }
     override func resignFirstResponder() -> Bool { focused = false; return super.resignFirstResponder() }
 }

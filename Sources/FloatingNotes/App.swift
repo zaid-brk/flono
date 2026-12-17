@@ -201,6 +201,7 @@ final class App: NSObject, NSApplicationDelegate {
         let layout = placement
         var occupied = [CGRect]()
         for panel in panels {
+            panel.finishResize()
             let adjusted = layout.place(panel.frame, avoiding: occupied)
             panel.setFrame(adjusted, display: true)
             occupied.append(adjusted)

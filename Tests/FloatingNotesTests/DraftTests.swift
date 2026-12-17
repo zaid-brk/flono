@@ -102,6 +102,84 @@ final class DraftTests: XCTestCase {
         XCTAssertNil(panel.note.tint)
     }
 
+    @MainActor private func press(_ key: String, _ flags: NSEvent.ModifierFlags = .command, in panel: Panel) {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                     windowNumber: panel.windowNumber, context: nil, characters: key,
+                                     charactersIgnoringModifiers: key, isARepeat: false, keyCode: 6)!
+        _ = panel.performKeyEquivalent(with: event)
+    }
+
+    @MainActor func testUndoNeverTouchesHiddenText() throws {
+        let app = try launch(url)
+        let panel = try XCTUnwrap(app.panels.first)
+        defer { panel.orderOut(nil) }
+        panel.editor.insertText("Precious", replacementRange: panel.editor.selectedRange())
+        // Undo in the title leaves the body alone.
+        panel.makeFirstResponder(panel.titleField)
+        panel.titleField.currentEditor()?.insertText("Title")
+        for _ in 0..<3 { press("z", in: panel) }
+        XCTAssertEqual(panel.current.title, "")
+        XCTAssertEqual(panel.editor.string, "Precious")
+        // So does undo on a collapsed strip.
+        panel.toggleCollapsed()
+        press("z", in: panel)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(panel.editor.string, "Precious")
+        XCTAssertEqual(try app.store.load().first?.text, "Precious")
+        // In the body it works, and can be reversed.
+        panel.toggleCollapsed()
+        press("z", in: panel)
+        XCTAssertEqual(panel.editor.string, "")
+        press("Z", [.command, .shift], in: panel)
+        XCTAssertEqual(panel.editor.string, "Precious")
+    }
+
+    @MainActor func testControlsAreReachableByKeyboard() throws {
+        let app = try launch(url)
+        let panel = try XCTUnwrap(app.panels.first)
+        defer { panel.orderOut(nil) }
+        panel.makeFirstResponder(panel.titleField)
+        let field = try XCTUnwrap(panel.titleField.currentEditor())
+        field.doCommand(by: #selector(NSResponder.insertBacktab))
+        XCTAssertTrue(panel.firstResponder === panel.closeButton)
+        panel.selectPreviousKeyView(nil)
+        XCTAssertTrue(panel.firstResponder === panel.ribbon)
+        panel.selectNextKeyView(nil)
+        panel.selectNextKeyView(nil)
+        XCTAssertNotNil(panel.titleField.currentEditor())
+    }
+
+    @MainActor func testReducedMotionAndTransparency() throws {
+        let app = try launch(url)
+        let panel = try XCTUnwrap(app.panels.first)
+        defer { panel.orderOut(nil) }
+        panel.reduceMotion = { true }
+        panel.reduceTransparency = { true }
+        panel.apply(.pine, opacity: 0.3)
+        XCTAssertEqual(panel.backdrop.opacity, 1)
+        let full = panel.frame
+        panel.toggleCollapsed()
+        XCTAssertEqual(panel.frame.size, Panel.strip)
+        panel.toggleCollapsed()
+        XCTAssertEqual(panel.frame, full)
+        app.toggle()
+        app.toggle()
+        XCTAssertEqual(panel.alphaValue, 1)
+    }
+
+    @MainActor func testDisplayChangeDuringCollapseSettlesFirst() throws {
+        let app = try launch(url)
+        let panel = try XCTUnwrap(app.panels.first)
+        defer { panel.orderOut(nil) }
+        panel.toggleCollapsed()
+        app.applicationDidChangeScreenParameters(Notification(name: NSApplication.didChangeScreenParametersNotification))
+        XCTAssertEqual(panel.frame.size, Panel.strip)
+        let moved = panel.frame.offsetBy(dx: -50, dy: -50)
+        panel.setFrame(moved, display: true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertEqual(panel.frame, moved)
+    }
+
     @MainActor func testTitleAloneIsWorthKeeping() throws {
         let app = try launch(url)
         let panel = try XCTUnwrap(app.panels.first)

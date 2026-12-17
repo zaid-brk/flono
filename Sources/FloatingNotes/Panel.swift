@@ -10,12 +10,12 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
     let editor = NSTextView()
     let titleField = NSTextField()
     let header = Header()
-    private let backdrop = Backdrop()
+    let backdrop = Backdrop()
     private let page = NSView()
     private let scroll = NSScrollView()
     private let stripLabel = NSTextField(labelWithString: "")
-    private let ribbon = Ribbon()
-    private let closeButton = QuietButton()
+    let ribbon = Ribbon()
+    let closeButton = QuietButton()
 
     private(set) var note: Note
     private let store: Store
@@ -35,9 +35,15 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
     var report: ((Error) -> Void)?
     /// Keeps an expanding note on screen.
     var fit: (CGRect) -> CGRect = { $0 }
+    var reduceMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    var reduceTransparency = { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
     private var pending: Timer?
+    /// The body keeps its own history, so undo in the title or on a strip cannot reach it.
+    private let bodyUndo = UndoManager()
     /// Where a running collapse or expand will end.
     private var destination: CGRect?
+    /// Scroll position and selection to hold while the note changes size.
+    private var held: (scroll: CGPoint, selection: NSRange)?
     var settledFrame: CGRect { destination ?? frame }
     /// The frame this note has, or would have, when expanded.
     var fullFrame: CGRect { note.collapsed ? anchored(note.fullSize ?? Self.defaultSize) : settledFrame }
@@ -155,6 +161,10 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
         ribbon.choose = { [weak self] in self?.changeAccent() }
         surface.addSubview(ribbon)
         paintAccent()
+
+        ribbon.nextKeyView = closeButton
+        closeButton.nextKeyView = titleField
+        titleField.nextKeyView = editor
     }
 
     /// Lays out the page at full size, hung from the top-right corner even when the window is only a strip.
@@ -194,7 +204,7 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
 
     func apply(_ tint: Tint, opacity: Double) {
         defaultTint = tint
-        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let opaque = reduceTransparency()
         backdrop.color = (note.tint ?? tint).color
         backdrop.opacity = opaque ? 1 : opacity
     }
@@ -251,7 +261,8 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
 
     @objc func toggleCollapsed() {
         let collapsing = !note.collapsed
-        let place = scroll.contentView.bounds.origin
+        finishResize()
+        held = (scroll.contentView.bounds.origin, editor.selectedRange())
         let target: CGRect
         if collapsing {
             note.fullSize = settledFrame.size
@@ -269,33 +280,44 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
         makeFirstResponder(collapsing ? header : editor)
         destination = target
         changed()
-        let finish = { [weak self] in
-            guard let self, self.destination == target else { return }
-            self.destination = nil
-            self.setFrame(target, display: true)
-            if !self.note.collapsed {
-                self.page.frame = self.contentView!.bounds
-                self.page.autoresizingMask = [.width, .height]
-                // Focusing the editor scrolls to the selection. Put the text back where it was.
-                self.scroll.contentView.scroll(to: place)
-                self.scroll.reflectScrolledClipView(self.scroll.contentView)
-            }
-            self.showCollapsed()
-            self.invalidateShadow()
-        }
-        guard isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return finish() }
+        guard isVisible, !reduceMotion() else { return finishResize() }
         NSAnimationContext.runAnimationGroup({
             $0.duration = 0.15
             $0.timingFunction = CAMediaTimingFunction(name: .easeOut)
             animator().setFrame(target, display: true)
             page.animator().alphaValue = collapsing ? 0 : 1
             stripLabel.animator().alphaValue = collapsing ? 1 : 0
-        }, completionHandler: finish)
+        }, completionHandler: { [weak self] in
+            if self?.destination == target { self?.finishResize() }
+        })
+    }
+
+    /// Ends a running collapse or expand at its final size.
+    func finishResize() {
+        guard let target = destination else { return }
+        destination = nil
+        // A zero-length animation replaces the running one, which would otherwise keep moving the window.
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = 0
+            animator().setFrame(target, display: true)
+        }
+        setFrame(target, display: true)
+        if !note.collapsed {
+            page.frame = contentView!.bounds
+            page.autoresizingMask = [.width, .height]
+            // Focusing the editor scrolls to the selection. Put the text back, unless typing has moved on.
+            if let held, held.selection == editor.selectedRange() {
+                scroll.contentView.scroll(to: held.scroll)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        }
+        showCollapsed()
+        invalidateShadow()
     }
 
     /// The note takes keys at once. Only its opacity catches up.
     func reveal() {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { alphaValue = 1; return }
+        guard !reduceMotion() else { alphaValue = 1; return }
         alphaValue = 0
         NSAnimationContext.runAnimationGroup {
             $0.duration = 0.1
@@ -308,7 +330,10 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
     func textDidChange(_ notification: Notification) { changed() }
     func controlTextDidChange(_ notification: Notification) { changed() }
 
+    func undoManager(for view: NSTextView) -> UndoManager? { bodyUndo }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(insertBacktab) { return makeFirstResponder(closeButton) }
         guard [#selector(insertNewline), #selector(insertTab), #selector(moveDown)].contains(selector) else { return false }
         makeFirstResponder(editor)
         return true
@@ -389,7 +414,14 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
     func windowWillClose(_ notification: Notification) { didClose?() }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else {
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        // Undo only what can be seen. A strip has no text to show.
+        let history = (firstResponder as? NSTextView)?.undoManager
+        if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "z" {
+            history?.redo()
+            return true
+        }
+        guard flags == .command else {
             return super.performKeyEquivalent(with: event)
         }
         // Edit commands go to the title or the body, whichever is being edited.
@@ -403,7 +435,7 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
         case "c": edit(#selector(NSText.copy(_:)))
         case "x": edit(#selector(NSText.cut))
         case "v": edit(#selector(NSText.paste))
-        case "z": firstResponder?.undoManager?.undo()
+        case "z": history?.undo()
         default: return super.performKeyEquivalent(with: event)
         }
         return true
