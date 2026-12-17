@@ -54,9 +54,8 @@ final class App: NSObject, NSApplicationDelegate {
             status.menu = NSMenu()
             status.menu?.delegate = self
             if testing { toggle() }
-            shortcut.start { [weak self] in
-                if NSApp.modalWindow == nil { self?.toggle() }
-            }
+            let choice = Binding(rawValue: defaults.string(forKey: "shortcut") ?? "") ?? .control
+            if !CommandLine.arguments.contains("--smoke-test") { configure(choice) }
         } catch {
             show(error)
             NSApp.terminate(nil)
@@ -67,6 +66,21 @@ final class App: NSObject, NSApplicationDelegate {
         guard let root = smokeDirectory else { return }
         defaults.removePersistentDomain(forName: root.lastPathComponent)
         try? FileManager.default.removeItem(at: root)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { shortcut.stop() }
+
+    private func configure(_ choice: Binding) {
+        do {
+            try shortcut.start(choice) { [weak self] in
+                if NSApp.modalWindow == nil { self?.toggle() }
+            }
+            defaults.set(choice.rawValue, forKey: "shortcut")
+        } catch { show(error) }
+    }
+
+    @objc func chooseShortcut(_ item: NSMenuItem) {
+        if let choice = Binding(rawValue: item.title) { configure(choice) }
     }
 
     func show(_ error: Error) { NSAlert(error: error).runModal() }
@@ -186,8 +200,15 @@ extension App: NSMenuDelegate {
             entry.image = swatch
         }
         menu.addItem(withTitle: "Background Tint", action: nil, keyEquivalent: "").submenu = colors
-        if !AXIsProcessTrusted() {
-            menu.addItem(withTitle: "Global shortcut needs Accessibility", action: nil, keyEquivalent: "")
+        let shortcuts = NSMenu()
+        for choice in Binding.allCases {
+            let entry = shortcuts.addItem(withTitle: choice.rawValue, action: #selector(chooseShortcut), keyEquivalent: "")
+            entry.target = self
+            entry.state = shortcut.binding == choice ? .on : .off
+        }
+        menu.addItem(withTitle: "Shortcut", action: nil, keyEquivalent: "").submenu = shortcuts
+        if shortcut.needsPermission {
+            menu.addItem(withTitle: "Double Control needs Accessibility. Choose a shortcut above.", action: nil, keyEquivalent: "")
         }
         do {
             for note in try store.load().filter({ $0.saved }) {
