@@ -8,6 +8,44 @@ struct Note: Codable, Equatable {
     var frame: CGRect?
     var cursor = 0
     var modified = Date()
+    var title = ""
+    var accent = Accent.lime
+    /// This note's own background color. Without one it follows the menu bar choice.
+    var tint: Tint?
+    var scroll = 0.0
+    var collapsed = false
+    /// The size to return to when a collapsed note expands.
+    var fullSize: CGSize?
+
+    var isBlank: Bool { (title + text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The title, or else the first line with something on it.
+    var heading: String {
+        for line in [title] + text.components(separatedBy: .newlines) {
+            let words = line.trimmingCharacters(in: .whitespaces)
+            if !words.isEmpty { return words }
+        }
+        return "Untitled"
+    }
+}
+
+extension Note {
+    // Notes written by earlier builds lack the newer fields.
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        id = try box.decode(UUID.self, forKey: .id)
+        text = try box.decode(String.self, forKey: .text)
+        saved = try box.decode(Bool.self, forKey: .saved)
+        frame = try box.decodeIfPresent(CGRect.self, forKey: .frame)
+        cursor = try box.decode(Int.self, forKey: .cursor)
+        modified = try box.decode(Date.self, forKey: .modified)
+        title = try box.decodeIfPresent(String.self, forKey: .title) ?? ""
+        accent = try box.decodeIfPresent(Accent.self, forKey: .accent) ?? .lime
+        tint = try box.decodeIfPresent(Tint.self, forKey: .tint)
+        scroll = try box.decodeIfPresent(Double.self, forKey: .scroll) ?? 0
+        collapsed = try box.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
+        fullSize = try box.decodeIfPresent(CGSize.self, forKey: .fullSize)
+    }
 }
 
 struct StorageError: LocalizedError {
@@ -87,7 +125,7 @@ final class Store {
     }
 
     private func write(_ note: Note) throws {
-        if !note.saved && note.text.isEmpty {
+        if !note.saved && note.text.isEmpty && note.title.isEmpty {
             try execute("DELETE FROM notes WHERE id = ?", note: note)
         } else {
             try execute("INSERT OR REPLACE INTO notes VALUES (?, ?)", note: note,

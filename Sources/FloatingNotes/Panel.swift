@@ -1,14 +1,22 @@
 import AppKit
 
-final class Panel: NSPanel, NSTextViewDelegate, NSWindowDelegate {
+final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDelegate {
     override var canBecomeKey: Bool { true }
-    let editor = NSTextView()
-    private let tint = NSView()
 
-    func apply(_ choice: Tint) {
-        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        tint.layer?.backgroundColor = choice.color.withAlphaComponent(opaque ? 1 : 0.62).cgColor
-    }
+    static let defaultSize = CGSize(width: 400, height: 440)
+    static let strip = CGSize(width: 240, height: 44)
+    private static let inset: CGFloat = 24
+
+    let editor = NSTextView()
+    let titleField = NSTextField()
+    let header = Header()
+    let backdrop = Backdrop()
+    private let page = NSView()
+    private let scroll = NSScrollView()
+    private let stripLabel = NSTextField(labelWithString: "")
+    let ribbon = Ribbon()
+    let closeButton = QuietButton()
+
     private(set) var note: Note
     private let store: Store
     enum CloseChoice { case save, discard, cancel }
@@ -25,7 +33,20 @@ final class Panel: NSPanel, NSTextViewDelegate, NSWindowDelegate {
     var didFocus: (() -> Void)?
     var didClose: (() -> Void)?
     var report: ((Error) -> Void)?
+    /// Keeps an expanding note on screen.
+    var fit: (CGRect) -> CGRect = { $0 }
+    var reduceMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    var reduceTransparency = { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
     private var pending: Timer?
+    /// The body keeps its own history, so undo in the title or on a strip cannot reach it.
+    private let bodyUndo = UndoManager()
+    /// Where a running collapse or expand will end.
+    private var destination: CGRect?
+    /// Scroll position and selection to hold while the note changes size.
+    private var held: (scroll: CGPoint, selection: NSRange)?
+    var settledFrame: CGRect { destination ?? frame }
+    /// The frame this note has, or would have, when expanded.
+    var fullFrame: CGRect { note.collapsed ? anchored(note.fullSize ?? Self.defaultSize) : settledFrame }
 
     init(_ note: Note, store: Store, frame: CGRect) {
         self.note = note
@@ -38,70 +59,294 @@ final class Panel: NSPanel, NSTextViewDelegate, NSWindowDelegate {
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isMovableByWindowBackground = true
-        minSize = NSSize(width: 250, height: 170)
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        let surface = NSVisualEffectView(frame: CGRect(origin: .zero, size: frame.size))
+        build()
+        layoutPage()
+        showCollapsed()
+        initialFirstResponder = note.collapsed ? header : editor
+        editor.layoutManager?.ensureLayout(for: editor.textContainer!)
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: note.scroll))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    // MARK: Views
+
+    private func build() {
+        let bounds = CGRect(origin: .zero, size: frame.size)
+        let surface = Surface(frame: bounds)
         surface.material = .hudWindow
         surface.state = .active
         surface.blendingMode = .behindWindow
         surface.wantsLayer = true
         surface.layer?.cornerRadius = 16
+        surface.layer?.cornerCurve = .continuous
         surface.layer?.masksToBounds = true
         contentView = surface
 
         // Tint only the backdrop so text and controls keep their full contrast.
-        tint.frame = surface.bounds
-        tint.autoresizingMask = [.width, .height]
-        tint.wantsLayer = true
-        surface.addSubview(tint)
+        backdrop.frame = bounds
+        backdrop.autoresizingMask = [.width, .height]
+        surface.addSubview(backdrop)
+        surface.addSubview(page)
 
-        let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")!,
-                             target: self, action: #selector(requestClose))
-        close.frame = CGRect(x: 10, y: frame.height - 32, width: 24, height: 24)
-        close.autoresizingMask = [.minYMargin]
-        close.isBordered = false
-        surface.addSubview(close)
+        titleField.isBordered = false
+        titleField.drawsBackground = false
+        titleField.focusRingType = .none
+        titleField.font = .systemFont(ofSize: 19, weight: .semibold)
+        titleField.textColor = .labelColor
+        titleField.placeholderAttributedString = NSAttributedString(string: "Title", attributes: [
+            .font: NSFont.systemFont(ofSize: 19, weight: .semibold), .foregroundColor: NSColor.tertiaryLabelColor])
+        titleField.cell?.usesSingleLineMode = true
+        titleField.cell?.isScrollable = true
+        titleField.stringValue = note.title
+        titleField.delegate = self
+        titleField.setAccessibilityLabel("Title")
+        page.addSubview(titleField)
 
-        let accent = NSColor(srgbRed: 0.79, green: 0.96, blue: 0.39, alpha: 1)
-        let ribbon = CAShapeLayer()
-        let path = CGMutablePath()
-        path.addLines(between: [CGPoint(x: 0, y: 26), CGPoint(x: 12, y: 26),
-                                CGPoint(x: 12, y: 0), CGPoint(x: 6, y: 4), .zero])
-        path.closeSubpath()
-        ribbon.path = path
-        ribbon.fillColor = accent.cgColor
-        let badge = NSView(frame: CGRect(x: frame.width-42, y: frame.height-26, width: 12, height: 26))
-        badge.wantsLayer = true
-        badge.layer?.addSublayer(ribbon)
-        badge.autoresizingMask = [.minXMargin, .minYMargin]
-        surface.addSubview(badge)
-
-        let scroll = NSScrollView(frame: CGRect(x: 20, y: 18, width: frame.width-40, height: frame.height-58))
-        scroll.autoresizingMask = [.width, .height]
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        editor.frame = CGRect(origin: .zero, size: scroll.contentSize)
+        scroll.scrollerStyle = .overlay
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
         editor.autoresizingMask = [.width]
         editor.isVerticallyResizable = true
+        editor.maxSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         editor.textContainer?.widthTracksTextView = true
+        editor.textContainer?.lineFragmentPadding = 0
         editor.drawsBackground = false
         editor.isRichText = false
         editor.allowsUndo = true
         editor.font = .systemFont(ofSize: 15)
-        editor.textColor = .white
-        editor.insertionPointColor = accent
+        editor.textColor = .labelColor
+        editor.defaultParagraphStyle = paragraph
+        editor.typingAttributes[.paragraphStyle] = paragraph
         editor.string = note.text
         editor.setSelectedRange(NSRange(location: min(note.cursor, editor.string.utf16.count), length: 0))
-        scroll.documentView = editor
-        surface.addSubview(scroll)
+        editor.setAccessibilityLabel("Note")
         editor.delegate = self
-        initialFirstResponder = editor
+        scroll.documentView = editor
+        page.addSubview(scroll)
+
+        stripLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        stripLabel.textColor = .labelColor
+        stripLabel.lineBreakMode = .byTruncatingTail
+        stripLabel.frame = CGRect(x: 18, y: bounds.height - 31, width: bounds.width - 70, height: 18)
+        stripLabel.autoresizingMask = [.width, .minYMargin]
+        surface.addSubview(stripLabel)
+
+        header.frame = CGRect(x: 0, y: bounds.height - Self.strip.height, width: bounds.width, height: Self.strip.height)
+        header.autoresizingMask = [.width, .minYMargin]
+        header.toggle = { [weak self] in self?.toggleCollapsed() }
+        surface.addSubview(header)
+
+        closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        closeButton.isBordered = false
+        closeButton.contentTintColor = .secondaryLabelColor
+        closeButton.target = self
+        closeButton.action = #selector(requestClose)
+        closeButton.alphaValue = 0
+        closeButton.frame = CGRect(x: 17, y: bounds.height - 36, width: 24, height: 24)
+        closeButton.autoresizingMask = [.minYMargin]
+        surface.addSubview(closeButton)
+        surface.hover = { [weak self] in self?.closeButton.revealed = $0 }
+        surface.contextMenu = { [weak self] in self?.colorMenu() }
+
+        ribbon.frame = CGRect(x: bounds.width - 28 - Ribbon.size.width, y: bounds.height - Ribbon.size.height,
+                              width: Ribbon.size.width, height: Ribbon.size.height)
+        ribbon.autoresizingMask = [.minXMargin, .minYMargin]
+        ribbon.choose = { [weak self] in self?.changeAccent() }
+        surface.addSubview(ribbon)
+        paintAccent()
+
+        ribbon.nextKeyView = closeButton
+        closeButton.nextKeyView = titleField
+        titleField.nextKeyView = editor
     }
 
-    func textDidChange(_ notification: Notification) {
+    /// Lays out the page at full size, hung from the top-right corner even when the window is only a strip.
+    private func layoutPage() {
+        let size = note.collapsed ? (note.fullSize ?? Self.defaultSize) : frame.size
+        let window = contentView!.bounds.size
+        page.autoresizingMask = []
+        page.frame = CGRect(x: window.width - size.width, y: window.height - size.height,
+                            width: size.width, height: size.height)
+        let width = size.width - Self.inset * 2
+        titleField.autoresizingMask = [.width, .minYMargin]
+        titleField.frame = CGRect(x: Self.inset - 2, y: size.height - 70, width: width + 4, height: 25)
+        scroll.autoresizingMask = [.width, .height]
+        scroll.frame = CGRect(x: Self.inset, y: 16, width: width, height: size.height - 94)
+        editor.frame.size.width = scroll.contentSize.width
+        editor.minSize = CGSize(width: 0, height: scroll.contentSize.height)
+        editor.sizeToFit()
+        // While collapsed the page keeps its size, so the text never reflows and the scroll position holds.
+        page.autoresizingMask = note.collapsed ? [.minXMargin, .minYMargin] : [.width, .height]
+    }
+
+    private func showCollapsed() {
+        let on = note.collapsed
+        header.collapsed = on
+        page.isHidden = on
+        stripLabel.isHidden = !on
+        stripLabel.stringValue = current.heading
+        page.alphaValue = on ? 0 : 1
+        stripLabel.alphaValue = on ? 1 : 0
+        closeButton.isHidden = on
+        minSize = on ? CGSize(width: 140, height: Self.strip.height) : CGSize(width: 250, height: 170)
+        maxSize = on ? CGSize(width: 480, height: Self.strip.height)
+            : CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+    }
+
+    private var defaultTint = Tint.pine
+
+    func apply(_ tint: Tint, opacity: Double) {
+        defaultTint = tint
+        let opaque = reduceTransparency()
+        backdrop.color = (note.tint ?? tint).color
+        backdrop.opacity = opaque ? 1 : opacity
+    }
+
+    /// Shown on right-click.
+    private func colorMenu() -> NSMenu {
+        let menu = NSMenu(title: "Note Color")
+        for tint in Tint.allCases {
+            let item = menu.addItem(withTitle: tint.rawValue, action: #selector(chooseColor), keyEquivalent: "")
+            item.representedObject = tint
+            item.image = tint.swatch
+            item.state = note.tint == tint ? .on : .off
+            item.target = self
+        }
+        menu.addItem(.separator())
+        let item = menu.addItem(withTitle: "Use Default", action: #selector(chooseColor), keyEquivalent: "")
+        item.state = note.tint == nil ? .on : .off
+        item.target = self
+        return menu
+    }
+
+    @objc func chooseColor(_ sender: NSMenuItem) {
+        note.tint = sender.representedObject as? Tint
+        backdrop.color = (note.tint ?? defaultTint).color
+        changed()
+    }
+
+    // Over the text, keep the usual Copy, Paste and spelling items.
+    func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+        let item = NSMenuItem(title: "Note Color", action: nil, keyEquivalent: "")
+        item.submenu = colorMenu()
+        menu.insertItem(item, at: 0)
+        menu.insertItem(.separator(), at: 1)
+        return menu
+    }
+
+    private func paintAccent() {
+        ribbon.accent = note.accent
+        editor.insertionPointColor = note.accent.color
+    }
+
+    private func changeAccent() {
+        note.accent = note.accent.next
+        paintAccent()
+        changed()
+    }
+
+    // MARK: Collapsing
+
+    private func anchored(_ size: CGSize) -> CGRect {
+        let now = settledFrame
+        return CGRect(x: now.maxX - size.width, y: now.maxY - size.height, width: size.width, height: size.height)
+    }
+
+    @objc func toggleCollapsed() {
+        let collapsing = !note.collapsed
+        finishResize()
+        held = (scroll.contentView.bounds.origin, editor.selectedRange())
+        let target: CGRect
+        if collapsing {
+            note.fullSize = settledFrame.size
+            target = anchored(Self.strip)
+        } else {
+            target = fit(fullFrame)
+        }
+        note.collapsed = collapsing
+        stripLabel.stringValue = current.heading
+        page.autoresizingMask = [.minXMargin, .minYMargin]
+        page.isHidden = false
+        stripLabel.isHidden = false
+        makeFirstResponder(nil)
+        header.collapsed = collapsing
+        makeFirstResponder(collapsing ? header : editor)
+        destination = target
+        changed()
+        guard isVisible, !reduceMotion() else { return finishResize() }
+        NSAnimationContext.runAnimationGroup({
+            $0.duration = 0.15
+            $0.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().setFrame(target, display: true)
+            page.animator().alphaValue = collapsing ? 0 : 1
+            stripLabel.animator().alphaValue = collapsing ? 1 : 0
+        }, completionHandler: { [weak self] in
+            if self?.destination == target { self?.finishResize() }
+        })
+    }
+
+    /// Ends a running collapse or expand at its final size.
+    func finishResize() {
+        guard let target = destination else { return }
+        destination = nil
+        // A zero-length animation replaces the running one, which would otherwise keep moving the window.
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = 0
+            animator().setFrame(target, display: true)
+        }
+        setFrame(target, display: true)
+        if !note.collapsed {
+            page.frame = contentView!.bounds
+            page.autoresizingMask = [.width, .height]
+            // Focusing the editor scrolls to the selection. Put the text back, unless typing has moved on.
+            if let held, held.selection == editor.selectedRange() {
+                scroll.contentView.scroll(to: held.scroll)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        }
+        showCollapsed()
+        invalidateShadow()
+    }
+
+    /// The note takes keys at once. Only its opacity catches up.
+    func reveal() {
+        guard !reduceMotion() else { alphaValue = 1; return }
+        alphaValue = 0
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = 0.1
+            animator().alphaValue = 1
+        }
+    }
+
+    // MARK: Editing and saving
+
+    func textDidChange(_ notification: Notification) { changed() }
+    func controlTextDidChange(_ notification: Notification) { changed() }
+
+    func undoManager(for view: NSTextView) -> UndoManager? { bodyUndo }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(insertBacktab) { return makeFirstResponder(closeButton) }
+        guard [#selector(insertNewline), #selector(insertTab), #selector(moveDown)].contains(selector) else { return false }
+        makeFirstResponder(editor)
+        return true
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        let atStart = editor.selectedRange() == NSRange(location: 0, length: 0)
+        guard selector == #selector(insertBacktab) || (selector == #selector(moveUp) && atStart) else { return false }
+        makeFirstResponder(titleField)
+        return true
+    }
+
+    private func changed() {
         note.modified = Date()
         // A continuous typing burst must not postpone the first write.
         guard pending?.isValid != true else { return }
@@ -114,23 +359,28 @@ final class Panel: NSPanel, NSTextViewDelegate, NSWindowDelegate {
         }
     }
 
-    private func snapshot() {
-        pending?.invalidate()
-        note.frame = frame
-        note.text = editor.string
-        note.cursor = editor.selectedRange().location
+    /// The note as it looks right now, including edits that have not been written yet.
+    var current: Note {
+        var value = note
+        value.frame = settledFrame
+        value.title = titleField.currentEditor()?.string ?? titleField.stringValue
+        value.text = editor.string
+        value.cursor = editor.selectedRange().location
+        value.scroll = scroll.contentView.bounds.minY
+        return value
     }
 
-    // An unsaved note holding only spaces or line breaks counts as empty.
-    private var isBlankDraft: Bool {
-        !note.saved && editor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private func snapshot() {
+        pending?.invalidate()
+        note = current
     }
 
     func flush(save: Bool = false, discard: Bool = false) -> Bool {
         snapshot()
         var value = note
-        if discard || (save && isBlankDraft) { value.text = "" }
-        if save && !value.text.isEmpty { value.saved = true }
+        // An unsaved note holding only spaces or line breaks counts as empty.
+        if discard || (save && !note.saved && note.isBlank) { value.text = ""; value.title = "" }
+        if save && !value.isBlank { value.saved = true }
         do {
             try store.flush(value)
             note = value
@@ -147,7 +397,7 @@ final class Panel: NSPanel, NSTextViewDelegate, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if note.saved { return flush() }
-        if isBlankDraft { return flush(discard: true) }
+        if current.isBlank { return flush(discard: true) }
         switch askBeforeClosing() {
         case .save: return flush(save: true)
         case .discard: return flush(discard: true)
@@ -164,20 +414,30 @@ final class Panel: NSPanel, NSTextViewDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) { didClose?() }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
-            switch event.charactersIgnoringModifiers {
-            case "w": requestClose()
-            case "s": saveAndExit()
-            case "n": (NSApp.delegate as? App)?.newNote()
-            case "a": editor.selectAll(nil)
-            case "c": editor.copy(nil)
-            case "x": editor.cut(nil)
-            case "v": editor.paste(nil)
-            case "z": editor.undoManager?.undo()
-            default: return super.performKeyEquivalent(with: event)
-            }
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        // Undo only what can be seen. A strip has no text to show.
+        let history = (firstResponder as? NSTextView)?.undoManager
+        if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "z" {
+            history?.redo()
             return true
         }
-        return super.performKeyEquivalent(with: event)
+        guard flags == .command else {
+            return super.performKeyEquivalent(with: event)
+        }
+        // Edit commands go to the title or the body, whichever is being edited.
+        func edit(_ action: Selector) { firstResponder?.tryToPerform(action, with: nil) }
+        switch event.charactersIgnoringModifiers {
+        case "w": requestClose()
+        case "s": saveAndExit()
+        case "n": (NSApp.delegate as? App)?.newNote()
+        case "m": toggleCollapsed()
+        case "a": edit(#selector(NSText.selectAll))
+        case "c": edit(#selector(NSText.copy(_:)))
+        case "x": edit(#selector(NSText.cut))
+        case "v": edit(#selector(NSText.paste))
+        case "z": history?.undo()
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
     }
 }
