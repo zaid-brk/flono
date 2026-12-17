@@ -17,6 +17,26 @@ final class Surface: NSVisualEffectView {
     var hover: ((Bool) -> Void)?
     var contextMenu: (() -> NSMenu?)?
 
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        material = .hudWindow
+        state = .active
+        blendingMode = .behindWindow
+        wantsLayer = true
+        layer?.cornerRadius = 16
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        // The layer clips the content. The blur behind the window needs its own mask, or its square corners show.
+        let mask = NSImage(size: NSSize(width: 33, height: 33), flipped: false) {
+            NSBezierPath(roundedRect: $0, xRadius: 16, yRadius: 16).fill()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        mask.resizingMode = .stretch
+        maskImage = mask
+    }
+    required init?(coder: NSCoder) { fatalError("Not used") }
+
     // Right-clicks on the header, title, strip and bookmark bubble up to here.
     override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() }
 
@@ -91,15 +111,30 @@ final class Ribbon: NSView {
     override func accessibilityPerformPress() -> Bool { choose?(); return true }
 
     override func draw(_ dirtyRect: NSRect) {
+        accent.color.setFill()
+        Self.shape(in: bounds).fill()
+    }
+
+    static func shape(in area: CGRect) -> NSBezierPath {
         let path = NSBezierPath()
-        path.move(to: CGPoint(x: 0, y: bounds.maxY))
-        path.line(to: CGPoint(x: bounds.maxX, y: bounds.maxY))
-        path.line(to: CGPoint(x: bounds.maxX, y: 0))
-        path.line(to: CGPoint(x: bounds.midX, y: 5))
+        path.move(to: CGPoint(x: 0, y: area.maxY))
+        path.line(to: CGPoint(x: area.maxX, y: area.maxY))
+        path.line(to: CGPoint(x: area.maxX, y: 0))
+        path.line(to: CGPoint(x: area.midX, y: area.width * 5 / 14))
         path.line(to: .zero)
         path.close()
-        accent.color.setFill()
-        path.fill()
+        return path
+    }
+}
+
+extension Accent {
+    /// The bookmark in miniature, for lists.
+    var bookmark: NSImage {
+        NSImage(size: NSSize(width: 8, height: 16), flipped: false) { area in
+            color.setFill()
+            Ribbon.shape(in: area).fill()
+            return true
+        }
     }
 }
 
@@ -114,7 +149,8 @@ final class QuietButton: NSButton {
             animator().alphaValue = revealed || focused ? 1 : 0
         }
     }
-    override var acceptsFirstResponder: Bool { true }
+    // As with the bookmark, a click must not take the cursor out of the text.
+    override var acceptsFirstResponder: Bool { NSApp.currentEvent?.type != .leftMouseDown }
     // Buttons normally join the Tab order only with Full Keyboard Access on.
     override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
     override func becomeFirstResponder() -> Bool { focused = true; return super.becomeFirstResponder() }
