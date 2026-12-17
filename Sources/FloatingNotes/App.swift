@@ -79,7 +79,15 @@ final class App: NSObject, NSApplicationDelegate {
             store = try Store(url: root.appending(path: "notes.sqlite"))
             _ = try? deletedNotes()
             status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-            status.button?.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Floating Notes")
+            if let url = Bundle.main.url(forResource: "FlonoTemplate", withExtension: "svg"),
+               let mark = NSImage(contentsOf: url), mark.isValid {
+                mark.size = NSSize(width: 18, height: 18)
+                mark.isTemplate = true
+                mark.accessibilityDescription = "Flono"
+                status.button?.image = mark
+            } else {
+                status.button?.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Floating Notes")
+            }
             status.button?.toolTip = "Floating Notes"
             status.menu = NSMenu()
             status.menu?.delegate = self
