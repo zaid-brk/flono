@@ -13,6 +13,14 @@ final class ShortcutTests: XCTestCase {
         XCTAssertFalse(taps.handle(control: false, interrupted: false, time: 0.2))
         XCTAssertFalse(taps.handle(control: true, interrupted: false, time: 0.3))
         XCTAssertTrue(taps.handle(control: false, interrupted: false, time: 0.35))
+        // Both held, then a letter, then both released, followed by one real tap.
+        taps = DoubleControl()
+        for (step, letter) in [false, false, true, false].enumerated() {
+            XCTAssertFalse(taps.handle(control: true, interrupted: letter, time: Double(step) * 0.02))
+        }
+        for (time, control) in [(0.08, false), (0.15, true), (0.2, false)] {
+            XCTAssertFalse(taps.handle(control: control, interrupted: false, time: time))
+        }
     }
 
     @MainActor func testPermissionFallbackAndRepeat() throws {

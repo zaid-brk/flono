@@ -47,6 +47,7 @@ final class App: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async { self.checkMenu() }
             }
             #endif
+            guard try claim(root) else { return NSApp.terminate(nil) }
             store = try Store(url: root.appending(path: "notes.sqlite"))
             status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             status.button?.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Floating Notes")
@@ -110,7 +111,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     // Alerts activate this app. Once no note is visible, step aside so the previous app gets the keyboard back.
     private func returnFocus() {
-        guard !panels.contains(where: { $0.isVisible }),
+        guard !panels.contains(where: { $0.isVisible }), NSApp.modalWindow == nil,
               NSWorkspace.shared.frontmostApplication == .current else { return }
         NSApp.hide(nil)
     }

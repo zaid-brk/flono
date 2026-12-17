@@ -53,6 +53,30 @@ final class DraftTests: XCTestCase {
         XCTAssertEqual(try app.store.load().first?.text, "Edited")
     }
 
+    @MainActor func testBlankDraftClosesWithoutAsking() throws {
+        let app = try launch(url)
+        var asked = 0
+        for (text, close) in [("", "x"), (" \n\t ", "x"), (" \n", "save")] {
+            app.newNote()
+            let panel = try XCTUnwrap(app.panels.last)
+            panel.askBeforeClosing = { asked += 1; return .cancel }
+            panel.editor.string = text
+            XCTAssertTrue(panel.flush())
+            close == "x" ? panel.requestClose() : panel.saveAndExit()
+            XCTAssertFalse(panel.isVisible)
+        }
+        XCTAssertEqual(asked, 0)
+        XCTAssertTrue(try app.store.load().isEmpty)
+        app.panels.forEach { $0.orderOut(nil) }
+    }
+
+    func testSecondCopyCannotClaimTheSameNotes() throws {
+        XCTAssertTrue(try claim(url))
+        XCTAssertFalse(try claim(url))
+        let other = url.appending(path: "other")
+        XCTAssertTrue(try claim(other))
+    }
+
     @MainActor func testThreeNotesKeepStackingOrder() throws {
         let app = try launch(url)
         app.newNote()

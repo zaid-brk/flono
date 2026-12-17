@@ -9,8 +9,9 @@ struct DoubleControl {
     mutating func handle(control: Bool, interrupted: Bool, time: TimeInterval) -> Bool {
         if interrupted {
             self = Self()
+            spoiled = control
         } else if control {
-            // Both Control keys at once is not a tap. Wait until neither is held.
+            // Both Control keys at once, or a chord, is not a tap. Wait until neither is held.
             if spoiled { return false }
             if down != nil { self = Self(); spoiled = true }
             else { down = time }
