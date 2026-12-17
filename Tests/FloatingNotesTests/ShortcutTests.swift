@@ -3,6 +3,18 @@ import XCTest
 @testable import FloatingNotes
 
 final class ShortcutTests: XCTestCase {
+    func testBothControlKeysTogetherAreNotATap() {
+        var taps = DoubleControl()
+        // Left down, right down, left up with right still held, right up.
+        for (step, control) in [true, true, true, false].enumerated() {
+            XCTAssertFalse(taps.handle(control: control, interrupted: false, time: Double(step) * 0.02))
+        }
+        XCTAssertFalse(taps.handle(control: true, interrupted: false, time: 0.15))
+        XCTAssertFalse(taps.handle(control: false, interrupted: false, time: 0.2))
+        XCTAssertFalse(taps.handle(control: true, interrupted: false, time: 0.3))
+        XCTAssertTrue(taps.handle(control: false, interrupted: false, time: 0.35))
+    }
+
     @MainActor func testPermissionFallbackAndRepeat() throws {
         _ = NSApplication.shared
         let shortcut = Shortcut()

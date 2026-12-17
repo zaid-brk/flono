@@ -4,12 +4,15 @@ import Carbon.HIToolbox
 struct DoubleControl {
     private var down: TimeInterval?
     private var firstRelease: TimeInterval?
+    private var spoiled = false
 
     mutating func handle(control: Bool, interrupted: Bool, time: TimeInterval) -> Bool {
         if interrupted {
             self = Self()
         } else if control {
-            if down != nil { self = Self() }
+            // Both Control keys at once is not a tap. Wait until neither is held.
+            if spoiled { return false }
+            if down != nil { self = Self(); spoiled = true }
             else { down = time }
         } else if let start = down, time - start <= 0.3 {
             down = nil

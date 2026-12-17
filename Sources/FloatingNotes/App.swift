@@ -83,12 +83,18 @@ final class App: NSObject, NSApplicationDelegate {
         if let choice = Binding(rawValue: item.title) { configure(choice) }
     }
 
-    func show(_ error: Error) { NSAlert(error: error).runModal() }
+    func show(_ error: Error) {
+        NSAlert(error: error).runModal()
+        returnFocus()
+    }
 
     @objc func toggle() {
         if panels.contains(where: { $0.isVisible }) {
             guard panels.allSatisfy({ $0.flush() }) else { return }
-            let order = NSApp.orderedWindows.compactMap { $0 as? Panel }.filter { panels.contains($0) }
+            // NSApp.orderedWindows leaves out panels.
+            let order = (NSWindow.windowNumbers(options: []) ?? []).compactMap { number in
+                panels.first { $0.windowNumber == number.intValue }
+            }
             if order.count == panels.count { panels = order.reversed() }
             if let lastFocused, let index = panels.firstIndex(of: lastFocused) {
                 panels.remove(at: index)

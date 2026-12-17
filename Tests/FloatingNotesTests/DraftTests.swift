@@ -53,6 +53,26 @@ final class DraftTests: XCTestCase {
         XCTAssertEqual(try app.store.load().first?.text, "Edited")
     }
 
+    @MainActor func testThreeNotesKeepStackingOrder() throws {
+        let app = try launch(url)
+        app.newNote()
+        app.newNote()
+        let notes = app.panels
+        defer { notes.forEach { $0.orderOut(nil) } }
+        notes[0].makeKeyAndOrderFront(nil)
+        notes[1].makeKeyAndOrderFront(nil)
+        func stack() -> [Int] {
+            let mine = notes.map(\.windowNumber)
+            return (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue).filter(mine.contains)
+        }
+        let expected = [notes[1], notes[0], notes[2]].map(\.windowNumber)
+        XCTAssertEqual(stack(), expected)
+        app.toggle()
+        XCTAssertEqual(stack(), [])
+        app.toggle()
+        XCTAssertEqual(stack(), expected)
+    }
+
     @MainActor func testMenuTargetsFocusedNote() throws {
         let app = try launch(url)
         let first = try XCTUnwrap(app.panels.first)
