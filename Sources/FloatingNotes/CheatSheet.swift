@@ -24,6 +24,13 @@ final class CheatSheet: FloatingPanel {
             ("Tab, then Return or Space", "Close, list, bookmark, expand"),
             ("Right-click", "Format, colors, tags and more"),
         ]),
+        ("Images and drawing", [
+            ("\u{2318}V or drag in", "Add an image"),
+            ("Drag it, or its corner", "Move or resize"),
+            ("Click it, then Delete", "Remove it"),
+            ("\u{21E7}\u{2318}D", "Draw, and again to stop"),
+            ("Esc", "Stop drawing"),
+        ]),
         ("Notes", [
             ("\u{2318}N", "New note"),
             ("\u{2318}S", "Save and close"),

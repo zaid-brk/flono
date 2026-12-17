@@ -82,6 +82,7 @@ final class App: NSObject, NSApplicationDelegate {
             ) { [weak self] _ in MainActor.assumeIsolated { self?.paint() } }
             store = try Store(url: root.appending(path: "notes.sqlite"))
             _ = try? deletedNotes()
+            try? store.dropUnusedImages()
             status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             if let url = Bundle.main.url(forResource: "FlonoTemplate", withExtension: "svg"),
                let mark = NSImage(contentsOf: url), mark.isValid {

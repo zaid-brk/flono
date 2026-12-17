@@ -110,6 +110,14 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         editor.drawsBackground = false
         editor.allowsUndo = true
         editor.load(note.text, note.format)
+        for placed in note.images {
+            // A missing picture keeps its place, so saving the note cannot lose the reference.
+            let image = (try? store.image(placed.id)).flatMap { $0.flatMap(NSImage.init(data:)) }
+                ?? NSImage(systemSymbolName: "photo", accessibilityDescription: "Missing image")!
+            editor.place(placed.id, image, placed.frame, quietly: true)
+        }
+        editor.ink.strokes = note.ink
+        editor.receiveImage = { [weak self] in self?.addImage($0, at: $1) }
         editor.setSelectedRange(NSRange(location: min(note.cursor, editor.string.utf16.count), length: 0))
         editor.setAccessibilityLabel("Note")
         editor.delegate = self
@@ -164,6 +172,12 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         ribbon.autoresizingMask = [.minXMargin, .minYMargin]
         ribbon.choose = { [weak self] in self?.pickAccent() }
         surface.addSubview(ribbon)
+        penBar.ink = editor.ink
+        penBar.finish = { [weak self] in self?.toggleDrawing() }
+        penBar.isHidden = true
+        penBar.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+        surface.addSubview(penBar)
+        editor.ink.finish = { [weak self] in self?.toggleDrawing() }
         paintAccent()
 
         listButton.nextKeyView = ribbon
@@ -238,8 +252,13 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         let item = NSMenuItem(title: "Note Color", action: nil, keyEquivalent: "")
         item.submenu = colorMenu()
         menu.insertItem(editor.formatItem(), at: 0)
-        menu.insertItem(item, at: 1)
-        menu.insertItem(.separator(), at: 2)
+        let draw = NSMenuItem(title: editor.ink.drawing ? "Stop Drawing" : "Draw", action: #selector(toggleDrawing),
+                              keyEquivalent: "d")
+        draw.keyEquivalentModifierMask = [.command, .shift]
+        draw.target = self
+        menu.insertItem(draw, at: 1)
+        menu.insertItem(item, at: 2)
+        menu.insertItem(.separator(), at: 3)
         // The system's Font menu would only be undone again by the note's own formatting.
         menu.items.first { $0.submenu?.items.contains { $0.action == #selector(NSFontManager.orderFrontFontPanel) } == true }
             .map(menu.removeItem)
@@ -334,7 +353,40 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         return CGRect(x: now.maxX - size.width, y: now.maxY - size.height, width: size.width, height: size.height)
     }
 
+    // MARK: Images and drawing
+
+    private let penBar = PenBar()
+    private static var pen = (color: Stroke.colors[0], width: Stroke.widths[1])
+
+    /// Stores the picture first, so the note never refers to one that was not written.
+    func addImage(_ bytes: Data, at point: CGPoint) {
+        guard let image = NSImage(data: bytes), image.size.width > 0, image.size.height > 0 else { return }
+        let id = UUID()
+        do { try store.saveImage(bytes, as: id) } catch { report?(error); return }
+        let width = min(image.size.width, max(120, editor.bounds.width - point.x - 8), 320)
+        let frame = CGRect(x: point.x, y: point.y, width: width, height: width * image.size.height / image.size.width)
+        editor.place(id, image, frame)
+        editor.scrollToVisible(frame)
+    }
+
+    @objc func toggleDrawing() {
+        let ink = editor.ink
+        ink.drawing.toggle()
+        if ink.drawing {
+            ink.pen = Self.pen
+            ink.erasing = false
+            penBar.update()
+            penBar.setFrameOrigin(CGPoint(x: (surface.bounds.width - penBar.frame.width) / 2, y: 12))
+            makeFirstResponder(ink)
+        } else {
+            Self.pen = ink.pen
+            makeFirstResponder(editor)
+        }
+        penBar.isHidden = !ink.drawing
+    }
+
     @objc func toggleCollapsed() {
+        if editor.ink.drawing { toggleDrawing() }
         let collapsing = !note.collapsed
         finishResize()
         held = (scroll.contentView.bounds.origin, editor.selectedRange())
@@ -448,6 +500,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         value.title = titleField.currentEditor()?.string ?? titleField.stringValue
         value.text = editor.string
         value.format = editor.format
+        value.images = editor.placed
+        value.ink = editor.ink.strokes
         value.cursor = editor.selectedRange().location
         value.scroll = scroll.contentView.bounds.minY
         return value
@@ -462,7 +516,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         snapshot()
         var value = note
         // An unsaved note holding only spaces or line breaks counts as empty.
-        if discard || (save && !note.saved && note.isBlank) { value.text = ""; value.title = "" }
+        if discard || (save && !note.saved && note.isBlank) { (value.text, value.title, value.images, value.ink) = ("", "", [], []) }
         if save && !value.isBlank { value.saved = true }
         do {
             try store.flush(value)
@@ -522,6 +576,10 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         if performEdit(event) { return true }
+        if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "d", !note.collapsed {
+            toggleDrawing()
+            return true
+        }
         guard flags == .command else {
             return super.performKeyEquivalent(with: event)
         }
@@ -555,7 +613,9 @@ extension NSWindow {
     func performEdit(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         // Undo only what can be seen. A strip has no text to show.
-        let history = (firstResponder as? NSTextView)?.undoManager
+        // A picture or the ink on a note undoes with the note's text.
+        let view = firstResponder as? NSView
+        let history = (view as? NSTextView ?? view?.superview as? Editor)?.undoManager
         if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "z" {
             history?.redo()
             return true
