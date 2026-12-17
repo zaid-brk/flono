@@ -183,6 +183,39 @@ class TabButton: NSButton {
     }
 }
 
+/// One bookmark color. On, it has a ring around it.
+final class Dot: TabButton {
+    let accent: Accent
+
+    init(_ accent: Accent) {
+        self.accent = accent
+        super.init(frame: .zero)
+        setButtonType(.pushOnPushOff)
+        title = ""
+        toolTip = accent.rawValue + " notes"
+        setAccessibilityLabel(accent.rawValue + " notes")
+    }
+    required init?(coder: NSCoder) { fatalError("Not used") }
+
+    // Over the blur, buttons are blended with what is behind them, which washes the color out.
+    override var allowsVibrancy: Bool { false }
+
+    private func circle(_ radius: CGFloat) -> NSBezierPath {
+        NSBezierPath(ovalIn: CGRect(x: bounds.midX - radius, y: bounds.midY - radius, width: radius * 2, height: radius * 2))
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        accent.color.setFill()
+        circle(5).fill()
+        guard state == .on else { return }
+        NSColor.labelColor.setStroke()
+        let ring = circle(8)
+        ring.lineWidth = 1.5
+        ring.stroke()
+    }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { circle(10).fill() }
+}
+
 /// Invisible until the pointer is over the note or the button has keyboard focus.
 final class QuietButton: TabButton {
     var revealed = false { didSet { update() } }

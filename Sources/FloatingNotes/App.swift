@@ -208,6 +208,8 @@ final class App: NSObject, NSApplicationDelegate {
         panel.fit = { [weak self] in self?.placement.fit($0) ?? $0 }
         panel.didFocus = { [weak self, weak panel] in self?.lastFocused = panel }
         panel.didDelete = { [weak self, weak panel] in self?.offerUndo($0, from: panel?.settledFrame) }
+        panel.didFile = { [weak self] in self?.list.orderOut(nil) }
+        panel.knownTags = { [weak self] in (try? self?.savedNotes().flatMap(\.tags)) ?? [] }
         panel.openList = { [weak self] in self?.showList() }
         panel.report = { [weak self] in self?.show($0) }
         panel.didClose = { [weak self, weak panel] in
@@ -224,11 +226,11 @@ final class App: NSObject, NSApplicationDelegate {
 
     // MARK: Saved notes
 
-    /// Saved notes, newest first, with the latest text of any that are open.
+    /// Saved notes, pinned and then newest first, with the latest text of any that are open.
     private func savedNotes() throws -> [Note] {
         try store.load().filter { $0.saved && $0.deleted == nil }
             .map { note in panels.first { $0.note.id == note.id }?.current ?? note }
-            .sorted { $0.modified > $1.modified }
+            .sorted { ($0.pinned ? 1 : 0, $0.modified) > ($1.pinned ? 1 : 0, $1.modified) }
     }
 
     /// Deleted notes, latest first. Those past their 30 days are erased on the way.
@@ -240,12 +242,20 @@ final class App: NSObject, NSApplicationDelegate {
         return all.filter { $0.daysLeft()! > 0 }.sorted { $0.deleted! > $1.deleted! }
     }
 
-    @objc func showList() { present(trash: false) }
-    @objc func showDeleted() { present(trash: true) }
+    @objc func showList() { present(.saved) }
+    @objc func showArchived() { present(.archived) }
+    @objc func showDeleted() { present(.deleted) }
 
-    private func present(trash: Bool) {
+    private func present(_ kind: NotesList.Kind) {
+        let trash = kind == .deleted
         let notes: [Note]
-        do { notes = try trash ? deletedNotes() : savedNotes() } catch { return show(error) }
+        do {
+            notes = switch kind {
+            case .saved: try savedNotes()
+            case .archived: try savedNotes().filter(\.archived)
+            case .deleted: try deletedNotes()
+            }
+        } catch { return show(error) }
         let origin = panels.first { $0.isKeyWindow }
         let layout = placement
         let size = NotesList.fullSize(trash: trash)
@@ -262,7 +272,7 @@ final class App: NSObject, NSApplicationDelegate {
             self?.list.orderOut(nil)
             if let origin, origin.isVisible { origin.makeKeyAndOrderFront(nil) } else { self?.returnFocus() }
         }
-        list.show(notes, trash: trash, at: layout.fit(CGRect(x: around.midX - size.width / 2, y: top - size.height,
+        list.show(notes, kind, at: layout.fit(CGRect(x: around.midX - size.width / 2, y: top - size.height,
                                                width: size.width, height: size.height)))
     }
 
@@ -361,6 +371,7 @@ extension App: NSMenuDelegate {
             save.target = current
             item(current.note.collapsed ? "Expand Note" : "Collapse Note", #selector(Panel.toggleCollapsed), key: "m")
                 .target = current
+            current.filingItems().forEach(menu.addItem)
             item("Delete Note", #selector(Panel.deleteNote), key: "\u{8}").target = current
         }
         if toast.isVisible { item("Undo Delete", #selector(Toast.undoPressed)).target = toast }
@@ -392,11 +403,12 @@ extension App: NSMenuDelegate {
         }
         menu.addItem(.separator())
         do {
-            for note in try savedNotes().prefix(5) {
+            for note in try savedNotes().filter({ !$0.archived }).prefix(5) {
                 item(String(note.heading.prefix(40)), #selector(reopen)).representedObject = note
             }
         } catch { show(error) }
         _ = item("All Notes", #selector(showList), key: "k")
+        _ = item("Archived", #selector(showArchived))
         _ = item("Recently Deleted", #selector(showDeleted))
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Flono", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
