@@ -55,6 +55,9 @@ final class CheatSheet: FloatingPanel {
 
     let closeButton = TabButton()
     private let toggleKeys = CheatSheet.label("", .labelColor, .medium)
+    /// Scrolls when the screen is too short for the whole sheet.
+    private let scroll = NSScrollView()
+    private let list = NSView()
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 400, height: 100))
@@ -62,8 +65,7 @@ final class CheatSheet: FloatingPanel {
         var y: CGFloat = 18
         func place(_ view: NSView, _ x: CGFloat, _ width: CGFloat) {
             view.frame = CGRect(x: x, y: y, width: width, height: 18)
-            view.autoresizingMask = [.maxYMargin]
-            surface.addSubview(view)
+            list.addSubview(view)
         }
         for (name, rows) in Self.groups.reversed() {
             for (keys, meaning) in rows.reversed() {
@@ -77,6 +79,15 @@ final class CheatSheet: FloatingPanel {
             y += 30
         }
         setContentSize(CGSize(width: 400, height: y - 2))
+        list.frame = surface.bounds
+        scroll.frame = surface.bounds
+        scroll.autoresizingMask = [.width, .height]
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.documentView = list
+        surface.addSubview(scroll)
         closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
             .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
         closeButton.isBordered = false
@@ -84,6 +95,7 @@ final class CheatSheet: FloatingPanel {
         closeButton.target = self
         closeButton.action = #selector(dismiss)
         closeButton.frame = CGRect(x: frame.width - 36, y: frame.height - 36, width: 24, height: 24)
+        closeButton.autoresizingMask = [.minXMargin, .minYMargin]
         surface.addSubview(closeButton)
         isMovableByWindowBackground = true
     }
@@ -98,6 +110,7 @@ final class CheatSheet: FloatingPanel {
     func show(_ binding: Binding, at frame: CGRect) {
         toggleKeys.stringValue = binding == .off ? "Menu bar icon" : binding.rawValue
         setFrame(frame, display: true)
+        list.scrollToVisible(CGRect(x: 0, y: list.bounds.maxY - 1, width: 1, height: 1))
         orderFrontRegardless()
     }
 

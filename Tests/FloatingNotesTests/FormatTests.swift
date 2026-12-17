@@ -300,6 +300,14 @@ final class FormatTests: XCTestCase {
         XCTAssertTrue(app.cheatSheet.isVisible)
         XCTAssertFalse(app.cheatSheet.isKeyWindow)
         XCTAssertFalse(app.cheatSheet.frame.intersects(panel.frame))
+        // On a short screen the sheet scrolls, starting at the top.
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        let scroll = try XCTUnwrap(all(app.cheatSheet.contentView!).first { $0 is NSScrollView } as? NSScrollView)
+        app.cheatSheet.show(.off, at: CGRect(x: 100, y: 100, width: 400, height: 300))
+        let list = try XCTUnwrap(scroll.documentView)
+        XCTAssertGreaterThan(list.frame.height, 600)
+        XCTAssertLessThanOrEqual(scroll.frame.height, 300)
+        XCTAssertEqual(scroll.contentView.bounds.maxY, list.frame.maxY, accuracy: 1)
         XCTAssertTrue(panel.firstResponder === panel.editor)
         XCTAssertTrue(panel.performKeyEquivalent(with: slash))
         XCTAssertFalse(app.cheatSheet.isVisible)
