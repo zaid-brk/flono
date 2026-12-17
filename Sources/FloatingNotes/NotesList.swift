@@ -8,60 +8,47 @@ func matching(_ notes: [Note], _ query: String) -> [Note] {
     }
 }
 
-/// The floating list of saved notes. Type to filter, arrows to move, Return to open, Escape to go back.
-final class NotesList: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
-    override var canBecomeKey: Bool { true }
-
+/// A floating list of notes. Type to filter, arrows to move, Return to open, Escape to go back.
+/// It shows either the saved notes or the recently deleted ones.
+final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     private static let top: CGFloat = 50
     private static let row: CGFloat = 34
     private static let bottom: CGFloat = 8
     private static let maxRows = 8
-    static let fullSize = CGSize(width: 360, height: top + row * CGFloat(maxRows) + bottom)
+    private static let footer: CGFloat = 36
+
+    static func fullSize(trash: Bool) -> CGSize {
+        CGSize(width: 360, height: top + row * CGFloat(maxRows) + bottom + (trash ? footer : 0))
+    }
 
     let filter = NSTextField()
     let table = NSTableView()
     let emptyLabel = NSTextField(labelWithString: "")
-    let backdrop = Backdrop()
+    let restoreButton = TabButton(), eraseButton = TabButton(), emptyButton = TabButton()
     private let scroll = NSScrollView()
     private var all = [Note]()
     private(set) var shown = [Note]()
+    private(set) var trash = false
     var choose: ((Note) -> Void)?
     var cancel: (() -> Void)?
+    var erase: (([Note]) -> Void)?
 
     init() {
-        super.init(contentRect: CGRect(origin: .zero, size: Self.fullSize), styleMask: [.borderless, .nonactivatingPanel],
-                   backing: .buffered, defer: false)
-        title = "Notes"
-        isReleasedWhenClosed = false
+        super.init(frame: CGRect(origin: .zero, size: Self.fullSize(trash: false)))
         delegate = self
-        level = .floating
-        hidesOnDeactivate = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
         build()
     }
 
     private func build() {
-        let bounds = CGRect(origin: .zero, size: frame.size)
-        let surface = Surface(frame: bounds)
-        contentView = surface
-        backdrop.frame = bounds
-        backdrop.autoresizingMask = [.width, .height]
-        surface.addSubview(backdrop)
-
+        let bounds = surface.bounds
         filter.isBordered = false
         filter.drawsBackground = false
         filter.focusRingType = .none
         filter.font = .systemFont(ofSize: 15)
         filter.textColor = .labelColor
-        filter.placeholderAttributedString = NSAttributedString(string: "Find a note", attributes: [
-            .font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.secondaryLabelColor])
         filter.cell?.usesSingleLineMode = true
         filter.cell?.isScrollable = true
         filter.delegate = self
-        filter.setAccessibilityLabel("Find a note")
         filter.frame = CGRect(x: 18, y: bounds.height - 33, width: bounds.width - 36, height: 20)
         filter.autoresizingMask = [.minYMargin]
         surface.addSubview(filter)
@@ -84,14 +71,13 @@ final class NotesList: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         table.delegate = self
         table.target = self
         table.action = #selector(clicked)
-        table.setAccessibilityLabel("Saved notes")
+        table.doubleAction = #selector(doubleClicked)
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.frame = CGRect(x: 0, y: Self.bottom, width: bounds.width, height: bounds.height - Self.top - Self.bottom)
-        scroll.autoresizingMask = [.height]
         surface.addSubview(scroll)
         table.sizeLastColumnToFit()
 
@@ -99,10 +85,29 @@ final class NotesList: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.frame = CGRect(x: 18, y: Self.bottom + 8, width: bounds.width - 36, height: 18)
         surface.addSubview(emptyLabel)
+
+        restoreButton.style("Restore", self, #selector(restorePressed))
+        eraseButton.style("Delete Permanently", self, #selector(erasePressed))
+        emptyButton.style("Delete All", self, #selector(emptyPressed))
+        restoreButton.setFrameOrigin(CGPoint(x: 12, y: 8))
+        eraseButton.setFrameOrigin(CGPoint(x: restoreButton.frame.maxX + 8, y: 8))
+        emptyButton.setFrameOrigin(CGPoint(x: bounds.width - 12 - emptyButton.frame.width, y: 8))
+        [restoreButton, eraseButton, emptyButton].forEach(surface.addSubview)
+        filter.nextKeyView = restoreButton
+        restoreButton.nextKeyView = eraseButton
+        eraseButton.nextKeyView = emptyButton
+        emptyButton.nextKeyView = filter
     }
 
-    func show(_ notes: [Note], at frame: CGRect) {
+    func show(_ notes: [Note], trash: Bool, at frame: CGRect) {
         all = notes
+        self.trash = trash
+        title = trash ? "Recently Deleted" : "Notes"
+        let hint = trash ? "Find a deleted note" : "Find a note"
+        filter.placeholderAttributedString = NSAttributedString(string: hint, attributes: [
+            .font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.secondaryLabelColor])
+        filter.setAccessibilityLabel(hint)
+        table.setAccessibilityLabel(trash ? "Recently deleted notes" : "Saved notes")
         filter.stringValue = ""
         setFrame(frame, display: false)
         refresh()
@@ -119,11 +124,18 @@ final class NotesList: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     private func refresh() {
         shown = matching(all, filter.stringValue)
         table.reloadData()
-        emptyLabel.stringValue = all.isEmpty ? "No saved notes" : "No matches"
+        emptyLabel.stringValue = !all.isEmpty ? "No matches" : trash ? "Nothing deleted" : "No saved notes"
         emptyLabel.isHidden = !shown.isEmpty
         scroll.isHidden = shown.isEmpty
-        let height = Self.top + Self.row * CGFloat(min(max(shown.count, 1), Self.maxRows)) + Self.bottom
+        let buttons = trash && !all.isEmpty
+        [restoreButton, eraseButton, emptyButton].forEach { $0.isHidden = !buttons }
+        [restoreButton, eraseButton].forEach { $0.isEnabled = !shown.isEmpty }
+        let below = Self.bottom + (buttons ? Self.footer : 0)
+        let rows = Self.row * CGFloat(min(max(shown.count, 1), Self.maxRows))
+        let height = Self.top + rows + below
         setFrame(CGRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height), display: true)
+        scroll.frame = CGRect(x: 0, y: below, width: frame.width, height: rows)
+        emptyLabel.setFrameOrigin(CGPoint(x: 18, y: below + 8))
         invalidateShadow()
         if shown.isEmpty { announce(emptyLabel.stringValue) } else { select(0) }
     }
@@ -147,13 +159,26 @@ final class NotesList: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         case #selector(moveDown): select(table.selectedRow + 1)
         case #selector(insertNewline): pick(table.selectedRow)
         case #selector(cancelOperation): cancel?()
-        case #selector(insertTab), #selector(insertBacktab): break
+        case #selector(insertTab): if !restoreButton.isHidden { makeFirstResponder(shown.isEmpty ? emptyButton : restoreButton) }
+        case #selector(insertBacktab): if !emptyButton.isHidden { makeFirstResponder(emptyButton) }
         default: return false
         }
         return true
     }
 
-    @objc private func clicked() { pick(table.clickedRow) }
+    // A single click on a deleted note only selects it, so the buttons have something to act on.
+    @objc private func clicked() { if !trash { pick(table.clickedRow) } }
+    @objc private func doubleClicked() { if trash { pick(table.clickedRow) } }
+
+    @objc private func restorePressed() { pick(table.selectedRow) }
+    @objc private func erasePressed() {
+        if shown.indices.contains(table.selectedRow) { erase?([shown[table.selectedRow]]) }
+    }
+    /// Empties everything, including what the filter hides.
+    @objc private func emptyPressed() { erase?(all) }
+
+    // Escape while a button has focus.
+    override func cancelOperation(_ sender: Any?) { cancel?() }
 
     private func pick(_ row: Int) {
         if shown.indices.contains(row) { choose?(shown[row]) }
@@ -180,7 +205,8 @@ final class NotesList: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTa
         return format
     }()
 
-    private func edited(_ note: Note) -> String {
+    private func detail(_ note: Note) -> String {
+        if let days = note.daysLeft() { return days == 1 ? "1 day left" : "\(days) days left" }
         let date = note.modified, calendar = Calendar.current
         if calendar.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
         // The formatter says Yesterday. The year matters only for older notes.
@@ -191,7 +217,7 @@ final class NotesList: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTa
     }
 
     private func describe(_ note: Note) -> String {
-        [note.heading, note.accent.rawValue, edited(note)].joined(separator: ", ")
+        [note.heading, note.accent.rawValue, detail(note)].joined(separator: ", ")
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
@@ -200,10 +226,10 @@ final class NotesList: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTa
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         let note = shown[row]
-        let cell = NSTableCellView(frame: CGRect(x: 0, y: 0, width: Self.fullSize.width, height: Self.row))
+        let cell = NSTableCellView(frame: CGRect(x: 0, y: 0, width: frame.width, height: Self.row))
         let mark = NSImageView(image: note.accent.bookmark)
         mark.frame = CGRect(x: 18, y: 9, width: 8, height: 16)
-        let date = NSTextField(labelWithString: edited(note))
+        let date = NSTextField(labelWithString: detail(note))
         date.font = .systemFont(ofSize: 12)
         date.textColor = .secondaryLabelColor
         date.sizeToFit()

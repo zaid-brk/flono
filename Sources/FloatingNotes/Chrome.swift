@@ -50,6 +50,31 @@ final class Surface: NSVisualEffectView {
     override func mouseExited(with event: NSEvent) { hover?(false) }
 }
 
+/// What every window of the app shares: borderless, blurred, above other apps and on every Space.
+class FloatingPanel: NSPanel {
+    let surface: Surface
+    /// Tints only the background, so text and controls keep their full contrast.
+    let backdrop = Backdrop()
+
+    init(frame: CGRect, resizable: Bool = false) {
+        surface = Surface(frame: CGRect(origin: .zero, size: frame.size))
+        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel, resizable ? .resizable : []],
+                   backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        level = .floating
+        hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        contentView = surface
+        backdrop.frame = surface.bounds
+        backdrop.autoresizingMask = [.width, .height]
+        surface.addSubview(backdrop)
+    }
+    override var canBecomeKey: Bool { true }
+}
+
 /// Empty space along the top. Drag to move the note, double-click to collapse or expand it.
 final class Header: NSView {
     var toggle: (() -> Void)?
@@ -138,8 +163,28 @@ extension Accent {
     }
 }
 
+class TabButton: NSButton {
+    // As with the bookmark, a click must not take the cursor out of the text.
+    override var acceptsFirstResponder: Bool { NSApp.currentEvent?.type != .leftMouseDown }
+    // Buttons normally join the Tab order only with Full Keyboard Access on.
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+    // A window that never takes the keyboard has to act on the first click.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { window?.canBecomeKey == false }
+
+    func style(_ label: String, _ target: AnyObject, _ action: Selector) {
+        title = label
+        isBordered = false
+        font = .systemFont(ofSize: 12, weight: .medium)
+        contentTintColor = .labelColor
+        self.target = target
+        self.action = action
+        sizeToFit()
+        setFrameSize(CGSize(width: frame.width + 12, height: 24))
+    }
+}
+
 /// Invisible until the pointer is over the note or the button has keyboard focus.
-final class QuietButton: NSButton {
+final class QuietButton: TabButton {
     var revealed = false { didSet { update() } }
     private var focused = false { didSet { update() } }
 
@@ -149,10 +194,6 @@ final class QuietButton: NSButton {
             animator().alphaValue = revealed || focused ? 1 : 0
         }
     }
-    // As with the bookmark, a click must not take the cursor out of the text.
-    override var acceptsFirstResponder: Bool { NSApp.currentEvent?.type != .leftMouseDown }
-    // Buttons normally join the Tab order only with Full Keyboard Access on.
-    override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
     override func becomeFirstResponder() -> Bool { focused = true; return super.becomeFirstResponder() }
     override func resignFirstResponder() -> Bool { focused = false; return super.resignFirstResponder() }
 }

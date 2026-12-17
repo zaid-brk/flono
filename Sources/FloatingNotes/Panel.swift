@@ -1,8 +1,6 @@
 import AppKit
 
-final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDelegate {
-    override var canBecomeKey: Bool { true }
-
+final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDelegate {
     static let defaultSize = CGSize(width: 400, height: 440)
     static let strip = CGSize(width: 240, height: 44)
     private static let inset: CGFloat = 24
@@ -10,7 +8,6 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
     let editor = NSTextView()
     let titleField = NSTextField()
     let header = Header()
-    let backdrop = Backdrop()
     private let page = NSView()
     private let scroll = NSScrollView()
     private let stripLabel = NSTextField(labelWithString: "")
@@ -34,6 +31,7 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
     var didFocus: (() -> Void)?
     var didClose: (() -> Void)?
     var openList: (() -> Void)?
+    var didDelete: ((Note) -> Void)?
     var report: ((Error) -> Void)?
     /// Keeps an expanding note on screen.
     var fit: (CGRect) -> CGRect = { $0 }
@@ -53,17 +51,9 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
     init(_ note: Note, store: Store, frame: CGRect) {
         self.note = note
         self.store = store
-        super.init(contentRect: frame, styleMask: [.borderless, .resizable, .nonactivatingPanel],
-                   backing: .buffered, defer: false)
-        isReleasedWhenClosed = false
+        super.init(frame: frame, resizable: true)
         delegate = self
-        level = .floating
-        hidesOnDeactivate = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isMovableByWindowBackground = true
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
         build()
         layoutPage()
         showCollapsed()
@@ -76,14 +66,7 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
     // MARK: Views
 
     private func build() {
-        let bounds = CGRect(origin: .zero, size: frame.size)
-        let surface = Surface(frame: bounds)
-        contentView = surface
-
-        // Tint only the backdrop so text and controls keep their full contrast.
-        backdrop.frame = bounds
-        backdrop.autoresizingMask = [.width, .height]
-        surface.addSubview(backdrop)
+        let bounds = surface.bounds
         surface.addSubview(page)
 
         titleField.isBordered = false
@@ -158,7 +141,13 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
             self?.closeButton.revealed = $0
             self?.listButton.revealed = $0
         }
-        surface.contextMenu = { [weak self] in self?.colorMenu() }
+        surface.contextMenu = { [weak self] in
+            guard let self else { return nil }
+            let menu = self.colorMenu()
+            menu.addItem(.separator())
+            menu.addItem(self.deleteItem())
+            return menu
+        }
 
         ribbon.frame = CGRect(x: bounds.width - 28 - Ribbon.size.width, y: bounds.height - Ribbon.size.height,
                               width: Ribbon.size.width, height: Ribbon.size.height)
@@ -245,7 +234,15 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
         item.submenu = colorMenu()
         menu.insertItem(item, at: 0)
         menu.insertItem(.separator(), at: 1)
+        menu.addItem(.separator())
+        menu.addItem(deleteItem())
         return menu
+    }
+
+    private func deleteItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Delete Note", action: #selector(deleteNote), keyEquivalent: "")
+        item.target = self
+        return item
     }
 
     private func paintAccent() {
@@ -423,6 +420,27 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
         if flush(save: true) { close() }
     }
 
+    /// Moves the note to Recently Deleted. If that cannot be written the note stays open.
+    @objc func deleteNote() {
+        if !note.saved && current.isBlank { return requestClose() }
+        snapshot()
+        var value = note
+        value.deleted = Date()
+        do { try store.flush(value) } catch { report?(error); return }
+        close()
+        didDelete?(value)
+    }
+
+    var isHeld: (UInt16) -> Bool = { CGEventSource.keyState(.combinedSessionState, key: $0) }
+
+    /// Closing at once would send the repeats of a held Command-Delete to the next note, or to the
+    /// app underneath, and delete something there. Until the key is up, this note keeps the keyboard.
+    private func deleteOnRelease(of key: UInt16) {
+        guard isVisible else { return }
+        guard isHeld(key) else { return deleteNote() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.deleteOnRelease(of: key) }
+    }
+
     func windowDidBecomeKey(_ notification: Notification) { didFocus?() }
 
     func windowWillClose(_ notification: Notification) { didClose?() }
@@ -439,6 +457,8 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
         case "n": (NSApp.delegate as? App)?.newNote()
         case "m": toggleCollapsed()
         case "k": showList()
+        case "\u{7f}" where !(firstResponder is NSTextView):
+            if !event.isARepeat { deleteOnRelease(of: event.keyCode) }
         default: return super.performKeyEquivalent(with: event)
         }
         return true

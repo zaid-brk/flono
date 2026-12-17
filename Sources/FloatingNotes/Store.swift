@@ -16,6 +16,15 @@ struct Note: Codable, Equatable {
     var collapsed = false
     /// The size to return to when a collapsed note expands.
     var fullSize: CGSize?
+    /// When the note went to Recently Deleted.
+    var deleted: Date?
+
+    static let daysKept = 30
+
+    /// Whole days until a deleted note is erased, counting today. Zero or less means it is due.
+    func daysLeft(now: Date = .now) -> Int? {
+        deleted.map { Int((Double(Self.daysKept) - now.timeIntervalSince($0) / 86400).rounded(.up)) }
+    }
 
     var isBlank: Bool { (title + text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -45,6 +54,7 @@ extension Note {
         scroll = try box.decodeIfPresent(Double.self, forKey: .scroll) ?? 0
         collapsed = try box.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
         fullSize = try box.decodeIfPresent(CGSize.self, forKey: .fullSize)
+        deleted = try box.decodeIfPresent(Date.self, forKey: .deleted)
     }
 }
 
@@ -82,6 +92,12 @@ final class Store {
         }
         db = handle
         try execute("CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, document BLOB NOT NULL)")
+        // Overwrite erased notes instead of leaving their text in the file.
+        try execute("PRAGMA secure_delete = ON")
+        // Files from earlier builds can still hold old text in unused pages. Clean them once.
+        var version = 0
+        try execute("PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
+        if version == 0, (try? execute("VACUUM")) != nil { try? execute("PRAGMA user_version = 1") }
     }
 
     deinit { sqlite3_close(db) }
@@ -126,10 +142,26 @@ final class Store {
 
     private func write(_ note: Note) throws {
         if !note.saved && note.text.isEmpty && note.title.isEmpty {
-            try execute("DELETE FROM notes WHERE id = ?", note: note)
+            try remove(note)
         } else {
             try execute("INSERT OR REPLACE INTO notes VALUES (?, ?)", note: note,
                         data: JSONEncoder().encode(note))
+        }
+    }
+
+    private func remove(_ note: Note) throws { try execute("DELETE FROM notes WHERE id = ?", note: note) }
+
+    /// Permanently deletes notes, all or none.
+    func erase(_ notes: [Note]) throws {
+        try queue.sync {
+            try execute("BEGIN IMMEDIATE")
+            do {
+                for note in notes { try remove(note) }
+                try execute("COMMIT")
+            } catch {
+                try? execute("ROLLBACK")
+                throw error
+            }
         }
     }
 
