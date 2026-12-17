@@ -227,6 +227,24 @@ final class FormatTests: XCTestCase {
         }
     }
 
+    @MainActor func testShrinkingASelectionPastAMark() throws {
+        let panel = try open()
+        let editor = panel.editor
+        type("a\n[] one", in: editor)
+        editor.setSelectedRange(NSRange(location: 4, length: 0))
+        for _ in 0..<3 { editor.moveLeftAndModifySelection(nil) }
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 4))
+        for _ in 0..<3 { editor.moveRightAndModifySelection(nil) }
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 4, length: 0))
+        // Up from the first letter of a first line that is an item goes to the title.
+        editor.selectAll(nil)
+        editor.deleteBackward(nil)
+        type("[] one", in: editor)
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
+        editor.doCommand(by: #selector(NSResponder.moveUp))
+        XCTAssertNotNil(panel.titleField.currentEditor())
+    }
+
     @MainActor func testInputMethodOverASelectionStartingInAMark() throws {
         let editor = try open().editor
         type("[] one", in: editor)

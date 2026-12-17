@@ -421,7 +421,9 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        let atStart = editor.selectedRange() == NSRange(location: 0, length: 0)
+        // A first line that is a list item starts after its mark.
+        let first = editor.mark(in: (editor.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0)))
+        let atStart = editor.selectedRange() == NSRange(location: first == nil ? 0 : 2, length: 0)
         guard selector == #selector(insertBacktab) || (selector == #selector(moveUp) && atStart) else { return false }
         makeFirstResponder(titleField)
         return true

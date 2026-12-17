@@ -419,8 +419,12 @@ final class Editor: NSTextView, NSTextStorageDelegate {
             return super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         }
         if range.length > 0 {
-            let line = line(at: range.location)
-            let start = mark(in: line) != nil && range.location == line.location + 1 ? line.location : range.location
+            let line = line(at: range.location), old = selectedRange()
+            var start = range.location
+            // Growing to the left takes the whole mark. Shrinking to the right leaves all of it.
+            if mark(in: line) != nil, start == line.location + 1 {
+                start = old.location == line.location && old.upperBound == range.upperBound ? line.location + 2 : line.location
+            }
             let fixed = NSRange(location: start, length: range.upperBound - start)
             return super.setSelectedRanges([NSValue(range: fixed)], affinity: affinity, stillSelecting: stillSelecting)
         }
