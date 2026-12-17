@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 
 @MainActor
 final class App: NSObject, NSApplicationDelegate {
@@ -54,7 +55,9 @@ final class App: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
+            // macOS starts an app without arguments for a Service or at login, so a QA copy is marked in its Info.plist too.
             let testing = CommandLine.arguments.contains("--qa")
+                || Bundle.main.object(forInfoDictionaryKey: "FlonoQA") != nil
             var root = URL.applicationSupportDirectory.appending(path: "FloatingNotes")
             if testing {
                 // Per-bundle, so two QA builds running side by side never share notes or settings.
@@ -91,6 +94,7 @@ final class App: NSObject, NSApplicationDelegate {
             status.button?.toolTip = "Flono"
             status.menu = NSMenu()
             status.menu?.delegate = self
+            NSApp.servicesProvider = self
             if testing { toggle() }
             let choice = Binding(rawValue: defaults.string(forKey: "shortcut") ?? "") ?? .control
             if !CommandLine.arguments.contains("--smoke-test") { configure(choice) }
@@ -183,6 +187,31 @@ final class App: NSObject, NSApplicationDelegate {
     @objc func newNote() {
         guard panels.contains(where: { $0.isVisible }) || restoreGroup() else { return }
         open(blank())
+    }
+
+    /// The Services menu item for selected text. The text opens as a new draft, ready for more typing.
+    @objc func capture(_ board: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        guard NSApp.modalWindow == nil else { return error.pointee = "Flono is waiting for an answer." }
+        let text = board.string(forType: .string) ?? ""
+        guard !Note(text: text).isBlank else { return error.pointee = "There is no text to capture." }
+        guard panels.contains(where: { $0.isVisible }) || restoreGroup() else { return }
+        list.orderOut(nil)
+        var note = blank()
+        note.text = text
+        note.cursor = text.utf16.count
+        open(note)
+        // Opening alone writes nothing, and this text exists nowhere else in the app.
+        _ = panels.last?.flush(save: false)
+    }
+
+    @objc func toggleLogin() {
+        let login = SMAppService.mainApp
+        do {
+            if login.status == .enabled { return try login.unregister() }
+            if login.status != .requiresApproval { try login.register() }
+        } catch { if login.status != .requiresApproval { return show(error) } }
+        // It was turned off in System Settings, and only System Settings can turn it back on.
+        if login.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
     }
 
     /// A new note in the color after the last one used.
@@ -394,6 +423,7 @@ extension App: NSMenuDelegate {
             entry.state = shortcut.binding == choice ? .on : .off
         }
         menu.addItem(withTitle: "Shortcut", action: nil, keyEquivalent: "").submenu = shortcuts
+        item("Open at Login", #selector(toggleLogin)).state = SMAppService.mainApp.status == .enabled ? .on : .off
         if shortcut.needsPermission {
             menu.addItem(withTitle: "Double Control needs Accessibility. Choose a shortcut above.", action: nil, keyEquivalent: "")
         }

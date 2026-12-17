@@ -34,6 +34,14 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key><string>0.1</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSUIElement</key><true/>
+    <key>NSServices</key>
+    <array><dict>
+        <key>NSMenuItem</key><dict><key>default</key><string>New $name Note</string></dict>
+        <key>NSMessage</key><string>capture</string>
+        <key>NSPortName</key><string>$name</string>
+        <key>NSSendTypes</key><array><string>public.utf8-plain-text</string><string>NSStringPboardType</string></array>
+        <key>NSRequiredContext</key><dict/>
+    </dict></array>
 </dict>
 </plist>
 PLIST
