@@ -1,0 +1,92 @@
+import Foundation
+import SQLite3
+
+struct Note: Codable, Equatable {
+    var id = UUID()
+    var text = ""
+    var saved = false
+    var frame: CGRect?
+    var cursor = 0
+    var modified = Date()
+}
+
+struct StorageError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+// Each row is independently replaceable. Only the store queue touches the connection.
+final class Store {
+    private let queue = DispatchQueue(label: "notes.database")
+    private let db: OpaquePointer
+
+    init(url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        var handle: OpaquePointer?
+        guard sqlite3_open(url.path, &handle) == SQLITE_OK, let handle else {
+            sqlite3_close(handle)
+            throw StorageError(message: "Cannot open the notes database.")
+        }
+        db = handle
+        try execute("CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, document BLOB NOT NULL)")
+    }
+
+    deinit { sqlite3_close(db) }
+
+    private var failure: StorageError {
+        StorageError(message: String(cString: sqlite3_errmsg(db)))
+    }
+
+    private func execute(_ sql: String, note: Note? = nil, data: Data? = nil,
+                         row: ((OpaquePointer) throws -> Void)? = nil) throws {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { throw failure }
+        defer { sqlite3_finalize(stmt) }
+        let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        if let note, sqlite3_bind_text(stmt, 1, note.id.uuidString, -1, copy) != SQLITE_OK { throw failure }
+        if let data {
+            let result = data.withUnsafeBytes {
+                sqlite3_bind_blob64(stmt, 2, $0.baseAddress, UInt64($0.count), copy)
+            }
+            guard result == SQLITE_OK else { throw failure }
+        }
+        while true {
+            switch sqlite3_step(stmt) {
+            case SQLITE_ROW: try row?(stmt)
+            case SQLITE_DONE: return
+            default: throw failure
+            }
+        }
+    }
+
+    func load() throws -> [Note] {
+        try queue.sync {
+            var notes = [Note]()
+            try execute("SELECT document FROM notes") { stmt in
+                guard let bytes = sqlite3_column_blob(stmt, 0) else { throw self.failure }
+                let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
+                notes.append(try JSONDecoder().decode(Note.self, from: data))
+            }
+            return notes.sorted { $0.modified > $1.modified }
+        }
+    }
+
+    private func write(_ note: Note) throws {
+        if !note.saved && note.text.isEmpty {
+            try execute("DELETE FROM notes WHERE id = ?", note: note)
+        } else {
+            try execute("INSERT OR REPLACE INTO notes VALUES (?, ?)", note: note,
+                        data: JSONEncoder().encode(note))
+        }
+    }
+
+    func flush(_ note: Note) throws { try queue.sync { try write(note) } }
+
+    func enqueue(_ note: Note, onFailure: @escaping (Error) -> Void) {
+        queue.async {
+            do { try self.write(note) }
+            catch { DispatchQueue.main.async { onFailure(error) } }
+        }
+    }
+}
