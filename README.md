@@ -1,24 +1,21 @@
-# Floating notes for macOS
+# Floating Notes for macOS
 
-Capture or find a note without leaving the app you are working in.
+A native menu bar scratchpad for capturing a thought without leaving the current app. Floating Notes is the working name. See the [approved design](SYSTEM_DESIGN.md) and [implementation issues](https://github.com/zaid-brk/floating-notes/issues).
 
-## Why this exists
+## Run locally
 
-Zaid wants a small page that can float above whatever is on his laptop screen. One global hotkey makes it appear and disappear. Search must be fast enough to find a half-remembered line without navigating folders. Reminders belong beside the note.
+Use a Mac with macOS 14 or later and Xcode with Swift 5.10 or later.
 
-This is a separate personal utility. The first release should make daily use on Zaid's Mac effortless. No account, growth target or subscription is required.
+```sh
+swift test
+./build-app.sh
+open ".build/Floating Notes.app"
+```
 
-## A first session
+Choose Background Tint in the menu bar to change all panels to Pine, Purple, Midnight or Graphite. The selection persists across launches. Use the note icon in the menu bar to show the editor. Double Control is experimental and may need Accessibility permission. Command-N opens another panel. Command-S saves and closes the active note. Reopen saved notes from the menu bar. Closing an unfinished draft offers Save, Discard and Cancel.
 
-1. While coding or reading in full screen, press the shortcut. A compact panel appears on the active display without moving the underlying window.
-2. Start typing a new note or search titles and bodies. Use the keyboard to open a result, edit it and optionally set a reminder.
-3. Keep the panel visible while switching apps. Press the same shortcut to hide it and resume the previous task. Drafts survive dismissal.
-4. A reminder opens the exact note. If notifications are disabled, keep overdue items visible in the panel.
+## Development status
 
-## First release and later options
+Stage 1 covers plain text, panel management and draft persistence. The library, rich editor, search, reminders, backups and locking are still planned. Avoid sensitive content. Local data is unencrypted in `~/Library/Application Support/FloatingNotes/notes.sqlite`.
 
-Prioritize the global toggle, reliable focus restoration, fast retrieval, local persistence and one-off reminders. Test in real daily use for a week. Defer sync, rich text, AI, collaboration and mobile clients. The shortcut, panel sizing and whether reopening resumes the last note or starts a new one remain product decisions.
-
-## For the next agent
-
-This repository contains a product brief only. Read [Architecture and goals](ARCHITECTURE.md) before planning implementation. The scope and engineering choices are proposals. Check the current repository and confirm the open decisions with Zaid before building.
+To test separately, quit the running copy and run `open ".build/Floating Notes.app" --args --qa`. This opens a panel with a temporary database in the user temporary directory under `FloatingNotes-QA`. Do not use this mode for personal notes.

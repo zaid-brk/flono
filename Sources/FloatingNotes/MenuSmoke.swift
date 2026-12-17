@@ -1,0 +1,22 @@
+#if DEBUG
+import AppKit
+
+extension App {
+    // Run inside the bundled process to exercise the real launch and termination paths.
+    func checkMenu() {
+        guard let menu = status.menu, status.button?.image != nil,
+              NSApp.activationPolicy() == .accessory, panels.isEmpty else { exit(1) }
+        menuNeedsUpdate(menu)
+        guard let show = menu.item(withTitle: "Show Notes"),
+              let quit = menu.item(withTitle: "Quit Floating Notes") else { exit(2) }
+        menu.performActionForItem(at: menu.index(of: show))
+        guard panels.count == 1, let panel = panels.first, panel.isVisible,
+              panel.firstResponder === panel.editor, panel.editor.string.isEmpty else { exit(3) }
+        panel.editor.insertText("A", replacementRange: NSRange(location: 0, length: 0))
+        guard panel.editor.string == "A" else { exit(4) }
+        print("Quiet launch, status menu, Show Notes, focus and first character passed")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { exit(5) }
+        menu.performActionForItem(at: menu.index(of: quit))
+    }
+}
+#endif

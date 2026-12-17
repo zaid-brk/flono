@@ -1,0 +1,99 @@
+# Floating Notes for macOS
+
+Approved for incremental implementation. This plan supersedes the preliminary scope in ARCHITECTURE.md. Track progress in [GitHub issues](https://github.com/zaid-brk/floating-notes/issues).
+
+The daily test is whether Zaid can capture a thought while coding, get back to the same cursor, and find a half-remembered line two months later. Build for one Mac first. Revisit public distribution after regular use. Keep accounts, sync, subscriptions and external services out of the initial app.
+
+## Visual direction
+
+Use the left typography option from the approved comparison. Keep the borderless, softly blurred panel and colored bookmark from the earlier mockup. The following sizes are starting points to check on the Mac.
+
+- Start at 400 by 440 points with 24-point content insets. Use the system sans serif at 19 pt semibold for the optional title and 15 pt regular for body text. Use 12 pt for dates. Avoid oversized titles, italics and monospaced body text by default.
+- Use a muted pine surface in dark mode and a pale neutral surface in light mode. Offer Purple, Midnight and Graphite in the Background Tint menu, with Pine as the default across all notes. Adjust background opacity independently of text. Offer a fully opaque setting and respect Reduce Transparency. Test legibility over both code and bright web pages.
+- Carry one accent per note through the small bookmark at the top right, insertion caret and completed checks. Keep the ribbon visible when collapsed. Use a checkmark and strikethrough so color alone never conveys completion. No permanent toolbar.
+- Reveal close and library controls at the top on hover or keyboard focus. Keep them available through menus and VoiceOver. Put manual Save and Exit in the note menu. Show formatting near selected text and offer image, checklist, reminder and drawing tools from the editor menu.
+- Double-click unused header space to collapse to a title strip with the nearest reminder. Expand back to the same scroll position and selection. Preserve the ribbon position through the transition. Aim for 150 ms and skip motion under Reduce Motion. Show and focus the editor before any reveal animation finishes.
+- Use the first nonempty line for untitled previews. Use a neutral label for locked notes. The sidebar shows pinned notes, tags, recent notes, reminders, archive and trash. Each result has a title, matched excerpt or preview, and edit date. Keep the sidebar closed on first use.
+
+## Window and note behavior
+
+Treat saving, showing a window and unlocking a note as separate decisions. A hidden draft remains a draft. A closed saved note stays in the library.
+
+| Action | Expected result |
+| --- | --- |
+| First double Control | Show an empty note with focus in the body. Do not create a saved entry. |
+| Double Control while visible | Hide every panel together, preserve drafts and window state, relock protected notes and return focus if the app held it. |
+| Double Control while hidden | Restore the same open panels and collapsed strips. Focus the last editor when appropriate. If none remain, start blank. |
+| Command-N | Open another draft slightly offset from the last window. |
+| Command-S or Save and Exit | Save this draft to the collection or flush edits to an existing note. Close only this window. If it was the last one, the next toggle opens a blank note. |
+| X or Command-W | Prompt Save, Discard or Cancel for any nonempty draft, including drawings or images alone. Close empty drafts immediately. Flush saved notes automatically. |
+| Open a result | Raise its existing window or open a separate one. Keep the current draft intact. |
+| Click another app | Leave panels visible, without taking keyboard focus back. |
+| Command-K or top-right library button | Open the sidebar and focus search. Escape returns to the editor. Command-F finds within the note. |
+
+Remember each panel's size, position, display, stacking order and collapsed state. Use the last frame for a new note. Clamp missing or offscreen frames to a visible display. Follow the user across Spaces and ordinary full-screen apps. Check actual behavior on the target Mac before promising coverage of specific apps or system surfaces.
+
+## Component ownership
+
+Use Swift with AppKit for window and text behavior and SwiftUI for the sidebar, settings and reminder controls. A single menu bar process keeps the command path warm. Avoid a web runtime, background server or third-party dependency unless a measured limitation justifies one.
+
+| Component | Responsibility and boundary |
+| --- | --- |
+| App coordinator | Menu bar fallback, login setting, no Dock icon, command dispatch and activation tracking. Launch quietly at login. |
+| Shortcut controller | Recognize two isolated Control taps, cancel on other keys, clicks or held modifiers, and never record typed content. Make timing testable. Provide a configurable conventional shortcut and explain permission or collision issues. |
+| Panel coordinator | Own one AppKit panel per open note, frame restoration, focus, display changes and group visibility. Try floating panels with all-Spaces and full-screen auxiliary behavior first. |
+| Editor session | Own selection, undo, draft status and ordered edits. Use an AppKit text view with TextKit and a shared scrolling overlay for images and pen strokes. Share one session per note ID. |
+| Library and search | SwiftUI sidebar queries the store for pinned, tagged, archived, deleted and searchable notes. Cancel stale searches. Navigate by note ID and text range, attachment ID or checklist item ID. |
+| Capture service | Offer a macOS Service for selected text with a configurable shortcut. Open a new draft without touching existing drafts. Check support in Safari and a code editor. Avoid background clipboard polling. |
+| Store | Serialize writes off the UI thread. Own schema migrations, revision checks, attachments, search index, history and backup snapshots. Report save failures to the editor. |
+| Reminder coordinator | Persist schedules, reconcile native notification requests, handle notification clicks and update the reminder overview. |
+| Lock coordinator | Gate access through Touch ID and Keychain, manage encrypted content and invalidate active access on hide, close or screen lock. |
+
+## Documents and persistence
+
+Use a local SQLite database in Application Support. Stable IDs let a later sync design refer to the same notes without depending on window titles or filesystem paths.
+
+- A note has an ID, draft or saved status, optional title, creation and edit times, pinned flag, archive and deletion dates, accent and document version. Tags have a many-to-many relationship to notes.
+- Store a versioned document with text, formatting ranges, headings, bullets and checklist rows with stable IDs. Keep image references, normalized pen paths, color, width, position, dimensions and layer order in the document. Store original image bytes separately by immutable ID.
+- Propose document coordinates for freely placed content. Paste at the pointer inside the page or near the caret when invoked by keyboard. Drag and resize without forcing text to wrap. Scroll ink and images with the page. Test text edits above an annotation and resizing before selecting the final anchoring behavior.
+- Write new assets before committing references. Commit document edits and searchable text together. Autosave drafts privately and saved notes in place. Flush on hide, close and quit. Never dismiss a failed explicit save as successful. Retain unsaved work for retry and keep the last good revision.
+- Propose a short autosave delay, history checkpoints at meaningful edit boundaries and daily local snapshots with a 30-day rotation. Use a consistent database snapshot and include referenced assets. Restore to a separate location and validate before replacement. Same-disk backups help with accidental edits but cannot cover loss of the Mac.
+- Restore an old version as a new revision. Archive keeps content searchable. Trash excludes notes from search, cancels reminders and allows restore or permanent deletion for 30 days. Purge expired live data, history and unreferenced assets. Explain that older backup copies can survive until rotation.
+
+## Retrieval and reminders
+
+Use SQLite FTS5 for title, content and recognized image text. Run Vision OCR locally after paste. Return text matches immediately while recognition finishes. Rank exact titles, matching phrases and prefixes ahead of approximate matches. Try a bounded typo fallback on weak results. Support tag filters, keyboard navigation and jumping to the matching passage or image. Evaluate offline topic matching separately with real examples such as "winter goals" versus "things to accomplish during break". Do not assume keyword search understands synonyms.
+
+Each reminder belongs to a note and optionally a stable checklist item. Store local date and time, time zone, recurrence rule, next occurrence and notification ID. Use a manual picker for one-time, daily, weekly, monthly and custom reminders. Ask for permission on first use. Show overdue and upcoming items even when permission is denied. Clicking a notification opens the exact note and focuses its item after any required authentication.
+
+Checking a recurring item completes only that occurrence. Cancel its outstanding alert and retain the next occurrence. Reset the checkbox at the next scheduled time, including after sleep or relaunch. Reconcile after edits, deletion, time changes and wake. Test daylight saving changes, missed occurrences and month-end dates. Avoid duplicate alerts.
+
+## Privacy and recovery
+
+Keep all content local. Use generic notification text. For locked notes, encrypt the title, document, drawings, attachments and history with a per-note key protected by Keychain authentication. Exclude protected content from the general search index, OCR cache, previews and window restoration metadata. Locking an existing note must also address earlier plaintext copies and backup retention. Do not claim retroactive erasure.
+
+On hide or close, obscure protected views immediately, finish encrypted writes, clear undo and decrypted view state and require fresh authentication before revealing content. Test failed authentication and write failure together. Resolve recovery on a replacement Mac before enabling protected backups. A local key alone may leave restored data unreadable. Keep passwords in a password manager.
+
+## Implementation and acceptance gates
+
+Each stage ends with a demonstration on Zaid's Mac. These are planned checks, not completed results.
+
+| Stage | Deliverable | Pass condition |
+| --- | --- | --- |
+| 1 | Menu bar, shortcut and plain-text panels with durable drafts | Toggle three panels repeatedly across Spaces and full screen. Verify the first keystroke lands, Control shortcuts still work, closing one leaves the others alone and focus returns correctly. Recover a draft after forced quit. Test denied permissions and a disconnected display. |
+| 2 | Approved appearance, library and saved notes | Check light and dark surfaces over real apps, opacity, keyboard focus, collapsed strips and reduced motion. Exercise every close choice, autosave, pinning, tags, archive, trash and selected-text capture. |
+| 3 | Rich editor | Round-trip formatting, headings, bullets, checklists, pasted images and colored variable-width ink through undo, resize, scrolling and relaunch. Confirm no clipping or lost attachments. |
+| 4 | Retrieval | Search a 10,000-note test library offline. Verify typo, tag, old passage and screenshot queries, duplicates, edits and deleted entries. Check that opening a result preserves an active draft. |
+| 5 | Reminders | Receive a real notification, open its item, complete a recurring task and verify the next reset. Repeat across sleep, restart and denied notifications. |
+| 6 | Recovery and protected notes | Restore history and a complete backup into a clean test library. Verify Touch ID, automatic relocking and no protected text in general search, previews, notifications or new plaintext backups. |
+| 7 | Daily use | Review actual launch, memory, CPU and search traces. Use for a week, record friction and fix regressions before deciding on distribution or sync. |
+
+Proposed performance targets on the test Mac are under 100 ms from the second Control release to an editable warm panel and under 100 ms from a query change to first text results at the 95th percentile. Measure at least 100 trials per path. Record cold launch separately. Sample idle CPU, wakeups and resident memory with zero, one and three panels and after closing image-heavy notes. Investigate sustained idle work or retained image buffers before setting a memory budget.
+
+## Technical references
+
+- [AppKit window behavior across Spaces](https://developer.apple.com/documentation/appkit/nswindow/collectionbehavior-swift.struct/canjoinallspaces)
+- [AppKit global event monitoring and permission limits](https://developer.apple.com/documentation/appkit/nsevent/addglobalmonitorforevents(matching:handler:))
+- [SQLite full-text search](https://www.sqlite.org/fts5.html)
+- [Vision text recognition](https://developer.apple.com/documentation/vision/vnrecognizetextrequest)
+- [Keychain access with Touch ID](https://developer.apple.com/documentation/localauthentication/accessing-keychain-items-with-face-id-or-touch-id)
