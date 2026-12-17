@@ -16,6 +16,7 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
     private let stripLabel = NSTextField(labelWithString: "")
     let ribbon = Ribbon()
     let closeButton = QuietButton()
+    let listButton = QuietButton()
 
     private(set) var note: Note
     private let store: Store
@@ -32,6 +33,7 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
     }
     var didFocus: (() -> Void)?
     var didClose: (() -> Void)?
+    var openList: (() -> Void)?
     var report: ((Error) -> Void)?
     /// Keeps an expanding note on screen.
     var fit: (CGRect) -> CGRect = { $0 }
@@ -76,13 +78,6 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
     private func build() {
         let bounds = CGRect(origin: .zero, size: frame.size)
         let surface = Surface(frame: bounds)
-        surface.material = .hudWindow
-        surface.state = .active
-        surface.blendingMode = .behindWindow
-        surface.wantsLayer = true
-        surface.layer?.cornerRadius = 16
-        surface.layer?.cornerCurve = .continuous
-        surface.layer?.masksToBounds = true
         contentView = surface
 
         // Tint only the backdrop so text and controls keep their full contrast.
@@ -142,17 +137,27 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
         header.toggle = { [weak self] in self?.toggleCollapsed() }
         surface.addSubview(header)
 
-        closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
-        closeButton.isBordered = false
-        closeButton.contentTintColor = .secondaryLabelColor
-        closeButton.target = self
-        closeButton.action = #selector(requestClose)
-        closeButton.alphaValue = 0
-        closeButton.frame = CGRect(x: 17, y: bounds.height - 36, width: 24, height: 24)
+        for (button, symbol, label, action, x) in [
+            (closeButton, "xmark", "Close", #selector(requestClose), 17),
+            (listButton, "list.bullet", "All Notes", #selector(showList), bounds.width - 76),
+        ] {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+            button.isBordered = false
+            button.contentTintColor = .secondaryLabelColor
+            button.target = self
+            button.action = action
+            button.alphaValue = 0
+            button.frame = CGRect(x: x, y: bounds.height - 36, width: 24, height: 24)
+            surface.addSubview(button)
+        }
         closeButton.autoresizingMask = [.minYMargin]
-        surface.addSubview(closeButton)
-        surface.hover = { [weak self] in self?.closeButton.revealed = $0 }
+        listButton.autoresizingMask = [.minXMargin, .minYMargin]
+        listButton.toolTip = "All Notes (\u{2318}K)"
+        surface.hover = { [weak self] in
+            self?.closeButton.revealed = $0
+            self?.listButton.revealed = $0
+        }
         surface.contextMenu = { [weak self] in self?.colorMenu() }
 
         ribbon.frame = CGRect(x: bounds.width - 28 - Ribbon.size.width, y: bounds.height - Ribbon.size.height,
@@ -162,6 +167,7 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
         surface.addSubview(ribbon)
         paintAccent()
 
+        listButton.nextKeyView = ribbon
         ribbon.nextKeyView = closeButton
         closeButton.nextKeyView = titleField
         titleField.nextKeyView = editor
@@ -195,6 +201,7 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
         page.alphaValue = on ? 0 : 1
         stripLabel.alphaValue = on ? 1 : 0
         closeButton.isHidden = on
+        listButton.isHidden = on
         minSize = on ? CGSize(width: 140, height: Self.strip.height) : CGSize(width: 250, height: 170)
         maxSize = on ? CGSize(width: 480, height: Self.strip.height)
             : CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
@@ -327,8 +334,14 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
 
     // MARK: Editing and saving
 
-    func textDidChange(_ notification: Notification) { changed() }
-    func controlTextDidChange(_ notification: Notification) { changed() }
+    func textDidChange(_ notification: Notification) { edited() }
+    func controlTextDidChange(_ notification: Notification) { edited() }
+
+    /// Only new words count as an edit. Recoloring or collapsing must not move a note up the list.
+    private func edited() {
+        note.modified = Date()
+        changed()
+    }
 
     func undoManager(for view: NSTextView) -> UndoManager? { bodyUndo }
 
@@ -347,7 +360,6 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
     }
 
     private func changed() {
-        note.modified = Date()
         // A continuous typing burst must not postpone the first write.
         guard pending?.isValid != true else { return }
         pending = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { [weak self] _ in
@@ -391,6 +403,8 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
         }
     }
 
+    @objc private func showList() { openList?() }
+
     @objc func requestClose() {
         if windowShouldClose(self) { close() }
     }
@@ -415,28 +429,42 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if performEdit(event) { return true }
+        guard flags == .command else {
+            return super.performKeyEquivalent(with: event)
+        }
+        switch event.charactersIgnoringModifiers {
+        case "w": requestClose()
+        case "s": saveAndExit()
+        case "n": (NSApp.delegate as? App)?.newNote()
+        case "m": toggleCollapsed()
+        case "k": showList()
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+}
+
+extension NSWindow {
+    /// Edit shortcuts normally come from the main menu, which a menu bar app does not have.
+    /// They go to whichever text is being edited.
+    func performEdit(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         // Undo only what can be seen. A strip has no text to show.
         let history = (firstResponder as? NSTextView)?.undoManager
         if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "z" {
             history?.redo()
             return true
         }
-        guard flags == .command else {
-            return super.performKeyEquivalent(with: event)
-        }
-        // Edit commands go to the title or the body, whichever is being edited.
+        guard flags == .command else { return false }
         func edit(_ action: Selector) { firstResponder?.tryToPerform(action, with: nil) }
         switch event.charactersIgnoringModifiers {
-        case "w": requestClose()
-        case "s": saveAndExit()
-        case "n": (NSApp.delegate as? App)?.newNote()
-        case "m": toggleCollapsed()
         case "a": edit(#selector(NSText.selectAll))
         case "c": edit(#selector(NSText.copy(_:)))
         case "x": edit(#selector(NSText.cut))
         case "v": edit(#selector(NSText.paste))
         case "z": history?.undo()
-        default: return super.performKeyEquivalent(with: event)
+        default: return false
         }
         return true
     }

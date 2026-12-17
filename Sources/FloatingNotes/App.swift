@@ -7,6 +7,7 @@ final class App: NSObject, NSApplicationDelegate {
     var store: Store!
     var panels = [Panel]()
     weak var lastFocused: Panel?
+    let list = NotesList()
     var previous: CGRect? {
         get {
             guard let string = defaults.string(forKey: "lastPanelFrame") else { return nil }
@@ -105,6 +106,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggle() {
+        list.orderOut(nil)
         if panels.contains(where: { $0.isVisible }) {
             guard panels.allSatisfy({ $0.flush() }) else { return }
             // NSApp.orderedWindows leaves out panels.
@@ -184,6 +186,7 @@ final class App: NSObject, NSApplicationDelegate {
         panel.apply(background, opacity: opacity)
         panel.fit = { [weak self] in self?.placement.fit($0) ?? $0 }
         panel.didFocus = { [weak self, weak panel] in self?.lastFocused = panel }
+        panel.openList = { [weak self] in self?.showList() }
         panel.report = { [weak self] in self?.show($0) }
         panel.didClose = { [weak self, weak panel] in
             self?.previous = panel?.fullFrame
@@ -197,7 +200,47 @@ final class App: NSObject, NSApplicationDelegate {
         panel.makeFirstResponder(note.collapsed ? panel.header : panel.editor)
     }
 
+    // MARK: Saved notes
+
+    /// Saved notes, newest first, with the latest text of any that are open.
+    private func savedNotes() throws -> [Note] {
+        try store.load().filter(\.saved)
+            .map { note in panels.first { $0.note.id == note.id }?.current ?? note }
+            .sorted { $0.modified > $1.modified }
+    }
+
+    @objc func showList() {
+        let notes: [Note]
+        do { notes = try savedNotes() } catch { return show(error) }
+        let origin = panels.first { $0.isKeyWindow }
+        let layout = placement
+        let size = NotesList.fullSize
+        let around = origin?.settledFrame ?? layout.fallback
+        // Over the note in use, just below its title. Otherwise in the upper middle of the screen.
+        let top = origin == nil ? around.maxY - around.height / 5 : around.maxY - min(76, around.height + 8)
+        list.backdrop.color = background.color
+        list.backdrop.opacity = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : max(opacity, 0.8)
+        list.choose = { [weak self] in self?.bringUp($0) }
+        list.cancel = { [weak self, weak origin] in
+            self?.list.orderOut(nil)
+            if let origin, origin.isVisible { origin.makeKeyAndOrderFront(nil) } else { self?.returnFocus() }
+        }
+        list.show(notes, at: layout.fit(CGRect(x: around.midX - size.width / 2, y: top - size.height,
+                                               width: size.width, height: size.height)))
+    }
+
+    /// Opens a saved note, or raises it if it is already open, ready for typing.
+    func bringUp(_ note: Note) {
+        list.orderOut(nil)
+        guard panels.contains(where: { $0.isVisible }) || restoreGroup() else { return }
+        open(note)
+        guard let panel = panels.first(where: { $0.note.id == note.id }) else { return }
+        if panel.note.collapsed { panel.toggleCollapsed() }
+        panel.makeFirstResponder(panel.editor)
+    }
+
     func applicationDidChangeScreenParameters(_ notification: Notification) {
+        list.orderOut(nil)
         let layout = placement
         var occupied = [CGRect]()
         for panel in panels {
@@ -259,18 +302,19 @@ extension App: NSMenuDelegate {
         if shortcut.needsPermission {
             menu.addItem(withTitle: "Double Control needs Accessibility. Choose a shortcut above.", action: nil, keyEquivalent: "")
         }
+        menu.addItem(.separator())
         do {
-            for note in try store.load().filter({ $0.saved }) {
+            for note in try savedNotes().prefix(5) {
                 item(String(note.heading.prefix(40)), #selector(reopen)).representedObject = note
             }
         } catch { show(error) }
+        _ = item("All Notes", #selector(showList), key: "k")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Floating Notes", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
     }
 
     @objc func reopen(_ sender: NSMenuItem) {
-        guard panels.contains(where: { $0.isVisible }) || restoreGroup() else { return }
-        if let note = sender.representedObject as? Note { open(note) }
+        if let note = sender.representedObject as? Note { bringUp(note) }
     }
 }
 
