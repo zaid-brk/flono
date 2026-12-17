@@ -1,10 +1,18 @@
 import AppKit
 
-/// Notes containing every word of the query, in the order given.
+/// Notes containing every word of the query, in the order given. A word like #school looks at tags instead.
 func matching(_ notes: [Note], _ query: String) -> [Note] {
     let words = query.split(whereSeparator: \.isWhitespace)
-    return notes.filter { note in
-        words.allSatisfy { note.title.localizedStandardContains($0) || note.text.localizedStandardContains($0) }
+    return words.reduce(notes) { left, word in
+        guard word.first == "#" else {
+            return left.filter { $0.title.localizedStandardContains(word) || $0.text.localizedStandardContains(word) }
+        }
+        let tag = word.dropFirst()
+        // Half a tag finds notes while typing. Once it is a whole tag, #art must not also show #article.
+        let loose: String.CompareOptions = [.anchored, .caseInsensitive, .diacriticInsensitive]
+        let whole = { (name: String) in name.compare(tag, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+        let exact = notes.contains { $0.tags.contains(where: whole) }
+        return left.filter { $0.tags.contains { exact ? whole($0) : tag.isEmpty || $0.range(of: tag, options: loose) != nil } }
     }
 }
 
@@ -16,14 +24,16 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     private static let bottom: CGFloat = 8
     private static let maxRows = 8
     private static let footer: CGFloat = 36
+    private static let dotRow: CGFloat = 30
 
     static func fullSize(trash: Bool) -> CGSize {
-        CGSize(width: 360, height: top + row * CGFloat(maxRows) + bottom + (trash ? footer : 0))
+        CGSize(width: 360, height: top + row * CGFloat(maxRows) + bottom + (trash ? footer : dotRow))
     }
 
     let filter = NSTextField()
     let table = NSTableView()
     let emptyLabel = NSTextField(labelWithString: "")
+    let dots = Accent.allCases.map(Dot.init)
     let restoreButton = TabButton(), eraseButton = TabButton(), emptyButton = TabButton()
     private let scroll = NSScrollView()
     private var all = [Note]()
@@ -57,6 +67,16 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         line.boxType = .separator
         line.autoresizingMask = [.minYMargin]
         surface.addSubview(line)
+
+        for (index, dot) in dots.enumerated() {
+            dot.target = self
+            dot.action = #selector(dotPressed)
+            // The first one lines up with the bookmarks below it.
+            dot.frame = CGRect(x: 10 + CGFloat(index) * 26, y: bounds.height - 75, width: 24, height: 24)
+            dot.autoresizingMask = [.minYMargin]
+            dot.nextKeyView = index + 1 < dots.count ? dots[index + 1] : filter
+            surface.addSubview(dot)
+        }
 
         table.addTableColumn(NSTableColumn(identifier: .init("note")))
         table.headerView = nil
@@ -109,6 +129,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         filter.setAccessibilityLabel(hint)
         table.setAccessibilityLabel(trash ? "Recently deleted notes" : "Saved notes")
         filter.stringValue = ""
+        dots.forEach { $0.state = .off; $0.isHidden = trash }
         setFrame(frame, display: false)
         refresh()
         makeKeyAndOrderFront(nil)
@@ -121,10 +142,19 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
 
     func controlTextDidChange(_ notification: Notification) { refresh() }
 
+    @objc private func dotPressed(_ dot: Dot) {
+        for other in dots where other !== dot { other.state = .off }
+        refresh()
+    }
+
     private func refresh() {
+        let color = dots.first { $0.state == .on }?.accent
+        let searching = !filter.stringValue.allSatisfy(\.isWhitespace)
         shown = matching(all, filter.stringValue)
+            .filter { (color == nil || $0.accent == color) && (trash || searching || !$0.archived) }
         table.reloadData()
-        emptyLabel.stringValue = !all.isEmpty ? "No matches" : trash ? "Nothing deleted" : "No saved notes"
+        emptyLabel.stringValue = all.isEmpty ? (trash ? "Nothing deleted" : "No saved notes")
+            : searching || color != nil ? "No matches" : "Only archived notes"
         emptyLabel.isHidden = !shown.isEmpty
         scroll.isHidden = shown.isEmpty
         let buttons = trash && !all.isEmpty
@@ -132,7 +162,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         [restoreButton, eraseButton].forEach { $0.isEnabled = !shown.isEmpty }
         let below = Self.bottom + (buttons ? Self.footer : 0)
         let rows = Self.row * CGFloat(min(max(shown.count, 1), Self.maxRows))
-        let height = Self.top + rows + below
+        let height = Self.top + (trash ? 0 : Self.dotRow) + rows + below
         setFrame(CGRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height), display: true)
         scroll.frame = CGRect(x: 0, y: below, width: frame.width, height: rows)
         emptyLabel.setFrameOrigin(CGPoint(x: 18, y: below + 8))
@@ -159,8 +189,12 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         case #selector(moveDown): select(table.selectedRow + 1)
         case #selector(insertNewline): pick(table.selectedRow)
         case #selector(cancelOperation): cancel?()
-        case #selector(insertTab): if !restoreButton.isHidden { makeFirstResponder(shown.isEmpty ? emptyButton : restoreButton) }
-        case #selector(insertBacktab): if !emptyButton.isHidden { makeFirstResponder(emptyButton) }
+        case #selector(insertTab):
+            if !trash { makeFirstResponder(dots[0]) }
+            else if !restoreButton.isHidden { makeFirstResponder(shown.isEmpty ? emptyButton : restoreButton) }
+        case #selector(insertBacktab):
+            if !trash { makeFirstResponder(dots.last) }
+            else if !emptyButton.isHidden { makeFirstResponder(emptyButton) }
         default: return false
         }
         return true
@@ -217,7 +251,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     }
 
     private func describe(_ note: Note) -> String {
-        [note.heading, note.accent.rawValue, detail(note)].joined(separator: ", ")
+        ([note.heading, note.accent.rawValue] + (note.pinned ? ["Pinned"] : []) + (note.archived ? ["Archived"] : [])
+            + note.tags.map { "tag " + $0 } + [detail(note)]).joined(separator: ", ")
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
@@ -234,14 +269,29 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         date.textColor = .secondaryLabelColor
         date.sizeToFit()
         date.setFrameOrigin(CGPoint(x: cell.bounds.width - 18 - date.frame.width, y: (Self.row - date.frame.height) / 2))
-        let name = NSTextField(labelWithString: note.heading)
-        name.font = .systemFont(ofSize: 13, weight: .medium)
-        name.textColor = .labelColor
-        name.lineBreakMode = .byTruncatingTail
+        var left = date.frame.minX, parts: [NSControl] = [mark, date]
+        for (on, symbol) in [(note.archived, "archivebox"), (note.pinned, "pin.fill")] where on {
+            let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!
+                .withSymbolConfiguration(.init(pointSize: 10, weight: .medium))!)
+            icon.contentTintColor = .secondaryLabelColor
+            icon.frame = CGRect(x: left - 20, y: 0, width: 16, height: Self.row)
+            left = icon.frame.minX
+            parts.append(icon)
+        }
+        let words = NSMutableAttributedString(string: note.heading, attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor])
+        words.append(NSAttributedString(string: note.tags.map { "  #" + $0 }.joined(), attributes: [
+            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]))
+        // Styled text takes its line breaking from the text, not the label.
+        let cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = .byTruncatingTail
+        words.addAttribute(.paragraphStyle, value: cut, range: NSRange(location: 0, length: words.length))
+        let name = NSTextField(labelWithAttributedString: words)
+        parts.append(name)
         let height = name.intrinsicContentSize.height
-        name.frame = CGRect(x: 36, y: (Self.row - height) / 2, width: date.frame.minX - 12 - 36, height: height)
+        name.frame = CGRect(x: 36, y: (Self.row - height) / 2, width: left - 12 - 36, height: height)
         // The row reads as one phrase.
-        for part in [mark, name, date] as [NSControl] {
+        for part in parts {
             part.cell?.setAccessibilityElement(false)
             cell.addSubview(part)
         }

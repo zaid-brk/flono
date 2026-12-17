@@ -18,6 +18,18 @@ struct Note: Codable, Equatable {
     var fullSize: CGSize?
     /// When the note went to Recently Deleted.
     var deleted: Date?
+    var pinned = false
+    /// Archived notes show up only in a search.
+    var archived = false
+    /// Lowercase, without the # and without spaces.
+    var tags = [String]()
+
+    /// Reads typed tags. A comma or # starts another one, and a space inside a tag becomes a hyphen.
+    static func tags(in words: String) -> [String] {
+        words.lowercased().split(whereSeparator: { ",#".contains($0) })
+            .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: "-") }
+            .filter { !$0.isEmpty }
+    }
 
     static let daysKept = 30
 
@@ -55,6 +67,9 @@ extension Note {
         collapsed = try box.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
         fullSize = try box.decodeIfPresent(CGSize.self, forKey: .fullSize)
         deleted = try box.decodeIfPresent(Date.self, forKey: .deleted)
+        pinned = try box.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        archived = try box.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        tags = try box.decodeIfPresent([String].self, forKey: .tags) ?? []
     }
 }
 

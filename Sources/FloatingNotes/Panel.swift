@@ -28,6 +28,20 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         default: return .cancel
         }
     }
+    var askForTags: () -> String = {
+        let alert = NSAlert()
+        alert.messageText = "New tag"
+        for label in ["Add", "Cancel"] { alert.addButton(withTitle: label) }
+        let field = AlertField(frame: CGRect(x: 0, y: 0, width: 220, height: 24))
+        field.setAccessibilityLabel("Tag")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : ""
+    }
+    /// Every tag in use, to choose from.
+    var knownTags: () -> [String] = { [] }
+    /// After a pin, tag or archive change.
+    var didFile: (() -> Void)?
     var didFocus: (() -> Void)?
     var didClose: (() -> Void)?
     var openList: (() -> Void)?
@@ -145,6 +159,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
             guard let self else { return nil }
             let menu = self.colorMenu()
             menu.addItem(.separator())
+            self.filingItems().forEach(menu.addItem)
+            menu.addItem(.separator())
             menu.addItem(self.deleteItem())
             return menu
         }
@@ -235,8 +251,58 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         menu.insertItem(item, at: 0)
         menu.insertItem(.separator(), at: 1)
         menu.addItem(.separator())
+        filingItems().forEach(menu.addItem)
         menu.addItem(deleteItem())
         return menu
+    }
+
+    /// Pin, Tags and Archive, for the right-click menus and the menu bar.
+    func filingItems() -> [NSMenuItem] {
+        func item(_ label: String, _ action: Selector) -> NSMenuItem {
+            let item = NSMenuItem(title: label, action: action, keyEquivalent: "")
+            item.target = self
+            return item
+        }
+        let tags = NSMenuItem(title: "Tags", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for tag in Set(knownTags() + note.tags).sorted() {
+            let entry = item("#" + tag, #selector(toggleTag))
+            entry.representedObject = tag
+            entry.state = note.tags.contains(tag) ? .on : .off
+            menu.addItem(entry)
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(item("New Tag\u{2026}", #selector(addTags)))
+        tags.submenu = menu
+        return [item(note.pinned ? "Unpin Note" : "Pin Note", #selector(togglePinned)), tags,
+                item(note.archived ? "Unarchive Note" : "Archive Note", #selector(toggleArchived))]
+    }
+
+    /// Pins, tags and archive are for finding a note again, so an unsaved note is saved too.
+    @discardableResult
+    private func file(_ change: (inout Note) -> Void) -> Bool {
+        let before = note
+        change(&note)
+        guard flush(save: true) else { note = before; return false }
+        didFile?()
+        return true
+    }
+
+    @objc func togglePinned() { file { $0.pinned.toggle() } }
+
+    @objc func toggleTag(_ sender: NSMenuItem) {
+        guard let tag = sender.representedObject as? String else { return }
+        file { if $0.tags.contains(tag) { $0.tags.removeAll { $0 == tag } } else { $0.tags.append(tag) } }
+    }
+
+    @objc func addTags() {
+        let new = Note.tags(in: askForTags())
+        if !new.isEmpty { file { note in for tag in new where !note.tags.contains(tag) { note.tags.append(tag) } } }
+    }
+
+    /// Archiving puts the note away. Unarchiving leaves it open.
+    @objc func toggleArchived() {
+        if file({ $0.archived.toggle() }), note.archived { close() }
     }
 
     private func deleteItem() -> NSMenuItem {
@@ -462,6 +528,13 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         default: return super.performKeyEquivalent(with: event)
         }
         return true
+    }
+}
+
+/// A text field with working edit shortcuts inside an alert.
+private final class AlertField: NSTextField {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        window?.performEdit(event) == true || super.performKeyEquivalent(with: event)
     }
 }
 

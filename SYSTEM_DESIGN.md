@@ -13,7 +13,7 @@ Use the left typography option from the approved comparison. Keep the borderless
 - Carry one accent per note through the small bookmark at the top right, insertion caret and completed checks. Keep the ribbon visible when collapsed. Use a checkmark and strikethrough so color alone never conveys completion. No permanent toolbar.
 - Reveal close and library controls at the top on hover or keyboard focus. Keep them available through menus and VoiceOver. Put manual Save and Exit in the note menu. Show formatting near selected text and offer image, checklist, reminder and drawing tools from the editor menu.
 - Double-click unused header space to collapse to a title strip with the nearest reminder. Expand back to the same scroll position and selection. Preserve the ribbon position through the transition. Aim for 150 ms and skip motion under Reduce Motion. Show and focus the editor before any reveal animation finishes.
-- Use the first nonempty line for untitled previews. Use a neutral label for locked notes. The sidebar shows pinned notes, tags, recent notes, reminders, archive and trash. Each result has a title, matched excerpt or preview, and edit date. Keep the sidebar closed on first use.
+- Use the first nonempty line for untitled previews. Use a neutral label for locked notes. There is no sidebar. One floating list, opened with Command-K, shows pinned notes first and then recent ones, with a row of bookmark color dots under the filter box. Typing `#tag` filters by tag. Archived notes appear only in a search. Recently Deleted opens the same list from the menu bar. Each row has a title, tags and edit date.
 
 ## Window and note behavior
 
@@ -29,13 +29,13 @@ Treat saving, showing a window and unlocking a note as separate decisions. A hid
 | X or Command-W | Prompt Save, Discard or Cancel for any nonempty draft, including drawings or images alone. Close empty drafts immediately. Flush saved notes automatically. |
 | Open a result | Raise its existing window or open a separate one. Keep the current draft intact. |
 | Click another app | Leave panels visible, without taking keyboard focus back. |
-| Command-K or top-right library button | Open the sidebar and focus search. Escape returns to the editor. Command-F finds within the note. |
+| Command-K or top-right list button | Open the notes list and focus search. Escape returns to the editor. Command-F finds within the note. |
 
 Remember each panel's size, position, display, stacking order and collapsed state. Use the last frame for a new note. Clamp missing or offscreen frames to a visible display. Follow the user across Spaces and ordinary full-screen apps. Check actual behavior on the target Mac before promising coverage of specific apps or system surfaces.
 
 ## Component ownership
 
-Use Swift with AppKit for window and text behavior and SwiftUI for the sidebar, settings and reminder controls. A single menu bar process keeps the command path warm. Avoid a web runtime, background server or third-party dependency unless a measured limitation justifies one.
+Use Swift with AppKit for windows, text and the notes list, and SwiftUI for settings and reminder controls where it helps. A single menu bar process keeps the command path warm. Avoid a web runtime, background server or third-party dependency unless a measured limitation justifies one.
 
 | Component | Responsibility and boundary |
 | --- | --- |
@@ -43,7 +43,7 @@ Use Swift with AppKit for window and text behavior and SwiftUI for the sidebar, 
 | Shortcut controller | Recognize two isolated Control taps, cancel on other keys, clicks or held modifiers, and never record typed content. Make timing testable. Provide a configurable conventional shortcut and explain permission or collision issues. |
 | Panel coordinator | Own one AppKit panel per open note, frame restoration, focus, display changes and group visibility. Try floating panels with all-Spaces and full-screen auxiliary behavior first. |
 | Editor session | Own selection, undo, draft status and ordered edits. Use an AppKit text view with TextKit and a shared scrolling overlay for images and pen strokes. Share one session per note ID. |
-| Library and search | SwiftUI sidebar queries the store for pinned, tagged, archived, deleted and searchable notes. Cancel stale searches. Navigate by note ID and text range, attachment ID or checklist item ID. |
+| Library and search | The AppKit notes list shows pinned, tagged, archived, deleted and searchable notes. Cancel stale searches. Navigate by note ID and text range, attachment ID or checklist item ID. |
 | Capture service | Offer a macOS Service for selected text with a configurable shortcut. Open a new draft without touching existing drafts. Check support in Safari and a code editor. Avoid background clipboard polling. |
 | Store | Serialize writes off the UI thread. Own schema migrations, revision checks, attachments, search index, history and backup snapshots. Report save failures to the editor. |
 | Reminder coordinator | Persist schedules, reconcile native notification requests, handle notification clicks and update the reminder overview. |
@@ -53,7 +53,7 @@ Use Swift with AppKit for window and text behavior and SwiftUI for the sidebar, 
 
 Use a local SQLite database in Application Support. Stable IDs let a later sync design refer to the same notes without depending on window titles or filesystem paths.
 
-- A note has an ID, draft or saved status, optional title, creation and edit times, pinned flag, archive and deletion dates, accent and document version. Tags have a many-to-many relationship to notes.
+- A note has an ID, draft or saved status, optional title, creation and edit times, pinned flag, archive and deletion dates, accent and document version. Tags are stored as a list of lowercase names on each note.
 - Store a versioned document with text, formatting ranges, headings, bullets and checklist rows with stable IDs. Keep image references, normalized pen paths, color, width, position, dimensions and layer order in the document. Store original image bytes separately by immutable ID.
 - Propose document coordinates for freely placed content. Paste at the pointer inside the page or near the caret when invoked by keyboard. Drag and resize without forcing text to wrap. Scroll ink and images with the page. Test text edits above an annotation and resizing before selecting the final anchoring behavior.
 - Write new assets before committing references. Commit document edits and searchable text together. Autosave drafts privately and saved notes in place. Flush on hide, close and quit. Never dismiss a failed explicit save as successful. Retain unsaved work for retry and keep the last good revision.
