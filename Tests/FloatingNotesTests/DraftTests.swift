@@ -1,0 +1,124 @@
+import AppKit
+import SQLite3
+import XCTest
+@testable import FloatingNotes
+
+final class DraftTests: XCTestCase {
+    private let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: url)
+        super.tearDown()
+    }
+
+    @MainActor private func launch(_ path: URL) throws -> App {
+        _ = NSApplication.shared
+        let app = App()
+        app.store = try Store(url: path)
+        app.toggle()
+        return app
+    }
+
+    @MainActor func testCloseChoicesAndSavedEdits() throws {
+        let app = try launch(url)
+        let first = try XCTUnwrap(app.panels.first)
+        first.editor.string = "Keep me"
+        first.askBeforeClosing = { .cancel }
+        first.requestClose()
+        XCTAssertTrue(first.isVisible)
+        app.newNote()
+        let second = try XCTUnwrap(app.panels.last)
+        second.editor.string = "Throw away"
+        XCTAssertTrue(second.flush())
+        second.askBeforeClosing = { .discard }
+        second.requestClose()
+        XCTAssertTrue(try app.store.load().isEmpty)
+        XCTAssertEqual(app.panels.count, 1)
+        first.askBeforeClosing = { .save }
+        first.requestClose()
+        XCTAssertTrue(app.panels.isEmpty)
+        app.toggle()
+        let blank = try XCTUnwrap(app.panels.first)
+        XCTAssertTrue(blank.editor.string.isEmpty)
+        blank.requestClose()
+        let saved = try XCTUnwrap(app.store.load().first)
+        XCTAssertTrue(saved.saved)
+        app.open(saved)
+        let editing = try XCTUnwrap(app.panels.first)
+        editing.editor.string = "Edited"
+        editing.requestClose()
+        XCTAssertEqual(try app.store.load().first?.text, "Edited")
+    }
+
+    @MainActor func testMenuTargetsFocusedNote() throws {
+        let app = try launch(url)
+        let first = try XCTUnwrap(app.panels.first)
+        first.editor.string = "First"
+        app.newNote()
+        let second = try XCTUnwrap(app.panels.last)
+        defer { second.orderOut(nil) }
+        first.makeKeyAndOrderFront(nil)
+        let other = NSWindow(contentRect: first.frame, styleMask: .titled, backing: .buffered, defer: false)
+        defer { other.orderOut(nil) }
+        other.makeKeyAndOrderFront(nil)
+        XCTAssertFalse(app.panels.contains(where: { $0.isKeyWindow }))
+        let menu = NSMenu()
+        app.menuNeedsUpdate(menu)
+        let save = try XCTUnwrap(menu.item(withTitle: "Save and Exit"))
+        XCTAssertTrue(save.target === first)
+        menu.performActionForItem(at: menu.index(of: save))
+        XCTAssertTrue(second.isVisible)
+        XCTAssertFalse(first.isVisible)
+        XCTAssertEqual(try app.store.load().first?.text, "First")
+    }
+
+    @MainActor func testRejectedWriteRetainsDraftForRetry() throws {
+        let app = try launch(url)
+        let panel = try XCTUnwrap(app.panels.first)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil), SQLITE_OK)
+        var errors = 0
+        panel.report = { _ in errors += 1 }
+        panel.editor.string = "Retry"
+        panel.saveAndExit()
+        XCTAssertEqual(errors, 1)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(panel.note.saved)
+        XCTAssertEqual(panel.editor.string, "Retry")
+        XCTAssertEqual(sqlite3_exec(db, "ROLLBACK", nil, nil, nil), SQLITE_OK)
+        panel.saveAndExit()
+        XCTAssertTrue(app.panels.isEmpty)
+        XCTAssertEqual(try app.store.load().first?.text, "Retry")
+    }
+
+    @MainActor func testAbruptExitDuringTyping() throws {
+        let key = "FLOATING_NOTES_CRASH_FIXTURE"
+        if let id = ProcessInfo.processInfo.environment[key], UUID(uuidString: id) != nil {
+            let path = FileManager.default.temporaryDirectory.appending(path: id)
+            let app = try launch(path)
+            let panel = try XCTUnwrap(app.panels.first)
+            for _ in 0..<20 {
+                panel.editor.insertText("a", replacementRange: panel.editor.selectedRange())
+                RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+            }
+            // No termination callbacks, destructor flushes or explicit save.
+            withExtendedLifetime(app) { _exit(72) }
+        }
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        child.arguments = ["xctest", "-XCTest", "FloatingNotesTests.DraftTests/testAbruptExitDuringTyping",
+                           Bundle(for: DraftTests.self).bundlePath]
+        child.environment = ProcessInfo.processInfo.environment.merging([key: url.lastPathComponent]) { _, new in new }
+        try child.run()
+        child.waitUntilExit()
+        XCTAssertEqual(child.terminationStatus, 72)
+        let restored = try launch(url)
+        let panel = try XCTUnwrap(restored.panels.first)
+        defer { panel.orderOut(nil) }
+        XCTAssertFalse(panel.note.saved)
+        XCTAssertGreaterThanOrEqual(panel.editor.string.count, 10)
+        XCTAssertEqual(panel.editor.selectedRange().location, panel.editor.string.utf16.count)
+    }
+}

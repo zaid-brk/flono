@@ -6,6 +6,7 @@ final class App: NSObject, NSApplicationDelegate {
     var status: NSStatusItem!
     var store: Store!
     var panels = [Panel]()
+    weak var lastFocused: Panel?
     var previous: CGRect?
     var started = false
     var defaults = UserDefaults.standard
@@ -60,17 +61,16 @@ final class App: NSObject, NSApplicationDelegate {
             panels.forEach { $0.orderOut(nil) }
             return
         }
-        restoreGroup()
-        if panels.isEmpty { newNote() }
+        if restoreGroup(), panels.isEmpty { open(Note()) }
     }
 
-    private func restoreGroup() {
+    private func restoreGroup() -> Bool {
         if !started {
             do {
                 let drafts = try store.load().filter { !$0.saved }
                 started = true
                 for note in drafts.reversed() { open(note) }
-            } catch { show(error); return }
+            } catch { show(error); return false }
         }
 
         for panel in panels {
@@ -78,6 +78,7 @@ final class App: NSObject, NSApplicationDelegate {
             panel.orderFrontRegardless()
         }
         panels.last?.makeKeyAndOrderFront(nil)
+        return true
     }
 
     func fit(_ rect: CGRect) -> CGRect {
@@ -95,7 +96,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     @objc func newNote() {
-        if !panels.contains(where: { $0.isVisible }) { restoreGroup() }
+        guard panels.contains(where: { $0.isVisible }) || restoreGroup() else { return }
         open(Note())
     }
 
@@ -109,6 +110,7 @@ final class App: NSObject, NSApplicationDelegate {
         let frame = note.frame ?? panels.last?.frame.offsetBy(dx: 24, dy: -24) ?? previous ?? initial
         let panel = Panel(note, store: store, frame: fit(frame))
         panel.apply(background)
+        panel.didFocus = { [weak self, weak panel] in self?.lastFocused = panel }
         panel.report = { [weak self] in self?.show($0) }
         panel.didClose = { [weak self, weak panel] in
             self?.previous = panel?.frame
@@ -140,6 +142,11 @@ extension App: NSMenuDelegate {
         }
         _ = item(panels.contains(where: { $0.isVisible }) ? "Hide Notes" : "Show Notes", #selector(toggle))
         _ = item("New Note", #selector(newNote), key: "n")
+        let current = panels.first(where: { $0.isKeyWindow }) ?? lastFocused
+        if let current, current.isVisible, panels.contains(current) {
+            let save = item("Save and Exit", #selector(Panel.saveAndExit), key: "s")
+            save.target = current
+        }
         let colors = NSMenu()
         for choice in Tint.allCases {
             let entry = colors.addItem(withTitle: choice.rawValue, action: #selector(chooseTint), keyEquivalent: "")
@@ -167,7 +174,7 @@ extension App: NSMenuDelegate {
     }
 
     @objc func reopen(_ sender: NSMenuItem) {
-        if !panels.contains(where: { $0.isVisible }) { restoreGroup() }
+        guard panels.contains(where: { $0.isVisible }) || restoreGroup() else { return }
         if let note = sender.representedObject as? Note { open(note) }
     }
 }

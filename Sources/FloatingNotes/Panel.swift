@@ -11,6 +11,18 @@ final class Panel: NSPanel, NSTextViewDelegate, NSWindowDelegate {
     }
     private(set) var note: Note
     private let store: Store
+    enum CloseChoice { case save, discard, cancel }
+    var askBeforeClosing: () -> CloseChoice = {
+        let alert = NSAlert()
+        alert.messageText = "Save this note?"
+        for label in ["Save", "Discard", "Cancel"] { alert.addButton(withTitle: label) }
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .save
+        case .alertSecondButtonReturn: return .discard
+        default: return .cancel
+        }
+    }
+    var didFocus: (() -> Void)?
     var didClose: (() -> Void)?
     var report: ((Error) -> Void)?
     private var pending: Timer?
@@ -130,15 +142,18 @@ final class Panel: NSPanel, NSTextViewDelegate, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if note.saved || editor.string.isEmpty { return flush() }
-        let alert = NSAlert()
-        alert.messageText = "Save this note?"
-        for label in ["Save", "Discard", "Cancel"] { alert.addButton(withTitle: label) }
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: return flush(save: true)
-        case .alertSecondButtonReturn: return flush(discard: true)
-        default: return false
+        switch askBeforeClosing() {
+        case .save: return flush(save: true)
+        case .discard: return flush(discard: true)
+        case .cancel: return false
         }
     }
+
+    @objc func saveAndExit() {
+        if flush(save: true) { close() }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { didFocus?() }
 
     func windowWillClose(_ notification: Notification) { didClose?() }
 
@@ -146,7 +161,7 @@ final class Panel: NSPanel, NSTextViewDelegate, NSWindowDelegate {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             switch event.charactersIgnoringModifiers {
             case "w": requestClose()
-            case "s": if flush(save: true) { close() }
+            case "s": saveAndExit()
             case "n": (NSApp.delegate as? App)?.newNote()
             case "a": editor.selectAll(nil)
             case "c": editor.copy(nil)
