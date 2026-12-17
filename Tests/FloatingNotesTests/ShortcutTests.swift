@@ -23,6 +23,19 @@ final class ShortcutTests: XCTestCase {
         }
     }
 
+    // macOS drops the release of Control + Command + F while an app enters or leaves full screen.
+    func testDoubleTapWorksAfterALostRelease() {
+        for interrupted in [true, false] {
+            var taps = DoubleControl()
+            XCTAssertFalse(taps.handle(control: true, interrupted: false, time: 0))
+            if interrupted { XCTAssertFalse(taps.handle(control: true, interrupted: true, time: 0.05)) }
+            XCTAssertFalse(taps.handle(control: true, interrupted: false, time: 1))
+            XCTAssertFalse(taps.handle(control: false, interrupted: false, time: 1.05))
+            XCTAssertFalse(taps.handle(control: true, interrupted: false, time: 1.15))
+            XCTAssertTrue(taps.handle(control: false, interrupted: false, time: 1.2))
+        }
+    }
+
     @MainActor func testPermissionFallbackAndRepeat() throws {
         _ = NSApplication.shared
         let shortcut = Shortcut()
