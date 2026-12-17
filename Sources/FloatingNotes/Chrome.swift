@@ -1,0 +1,104 @@
+import AppKit
+
+/// The tint over the blur. Drawing instead of using a layer color keeps it right when the appearance changes.
+final class Backdrop: NSView {
+    var color = NSColor.clear { didSet { needsDisplay = true } }
+    var opacity = 1.0 { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+        // A pale tint turns grey over dark windows, so light mode lets half as much through.
+        let light = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+        color.withAlphaComponent(light ? (1 + opacity) / 2 : opacity).setFill()
+        bounds.fill(using: .copy)
+    }
+}
+
+/// The blurred window surface. Reports when the pointer enters or leaves.
+final class Surface: NSVisualEffectView {
+    var hover: ((Bool) -> Void)?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { hover?(true) }
+    override func mouseExited(with event: NSEvent) { hover?(false) }
+}
+
+/// Empty space along the top. Drag to move the note, double-click to collapse or expand it.
+final class Header: NSView {
+    var toggle: (() -> Void)?
+    var collapsed = false { didSet { setAccessibilityLabel(collapsed ? "Expand note" : "Collapse note") } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Collapse note")
+    }
+    required init?(coder: NSCoder) { fatalError("Not used") }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override var acceptsFirstResponder: Bool { collapsed }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func accessibilityPerformPress() -> Bool { toggle?(); return true }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 { toggle?() } else { window?.performDrag(with: event) }
+    }
+    override func keyDown(with event: NSEvent) {
+        if collapsed, ["\r", " "].contains(event.charactersIgnoringModifiers) { toggle?() }
+        else { super.keyDown(with: event) }
+    }
+}
+
+/// The bookmark. Click it to change the note's color.
+final class Ribbon: NSView {
+    static let size = CGSize(width: 14, height: 32)
+    var accent = Accent.lime {
+        didSet { needsDisplay = true; setAccessibilityLabel("Bookmark color, " + accent.rawValue) }
+    }
+    var choose: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        toolTip = "Change color"
+    }
+    required init?(coder: NSCoder) { fatalError("Not used") }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { choose?() }
+    override func accessibilityPerformPress() -> Bool { choose?(); return true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath()
+        path.move(to: CGPoint(x: 0, y: bounds.maxY))
+        path.line(to: CGPoint(x: bounds.maxX, y: bounds.maxY))
+        path.line(to: CGPoint(x: bounds.maxX, y: 0))
+        path.line(to: CGPoint(x: bounds.midX, y: 5))
+        path.line(to: .zero)
+        path.close()
+        accent.color.setFill()
+        path.fill()
+    }
+}
+
+/// Invisible until the pointer is over the note or the button has keyboard focus.
+final class QuietButton: NSButton {
+    var revealed = false { didSet { update() } }
+    private var focused = false { didSet { update() } }
+
+    private func update() {
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
+            animator().alphaValue = revealed || focused ? 1 : 0
+        }
+    }
+    override var acceptsFirstResponder: Bool { true }
+    override func becomeFirstResponder() -> Bool { focused = true; return super.becomeFirstResponder() }
+    override func resignFirstResponder() -> Bool { focused = false; return super.resignFirstResponder() }
+}

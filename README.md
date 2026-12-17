@@ -12,7 +12,7 @@ swift test
 open ".build/Floating Notes.app"
 ```
 
-Choose Background Tint in the menu bar to change all panels to Pine, Purple, Midnight or Graphite. The selection persists across launches. Use the note icon in the menu bar to show the editor. Double Control is experimental and may need Accessibility permission. The Shortcut submenu also offers Option + Command + N, Control + Shift + N and Menu only. Command-N opens another panel. Command-S saves and closes the active note. Reopen saved notes from the menu bar. Closing an unfinished draft offers Save, Discard and Cancel.
+Choose Background Tint in the menu bar to change all panels to Pine, Purple, Midnight or Graphite. Background Opacity sets how much shows through. Both persist across launches. Notes follow the system light or dark appearance. Double-click the top of a note, or press Command-M, to collapse it to a strip. Click the bookmark to change its color. Use the note icon in the menu bar to show the editor. Double Control is experimental and may need Accessibility permission. The Shortcut submenu also offers Option + Command + N, Control + Shift + N and Menu only. Command-N opens another panel. Command-S saves and closes the active note. Reopen saved notes from the menu bar. Closing an unfinished draft offers Save, Discard and Cancel.
 
 ## Development status
 

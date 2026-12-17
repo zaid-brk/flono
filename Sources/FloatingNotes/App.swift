@@ -25,8 +25,19 @@ final class App: NSObject, NSApplicationDelegate {
     @objc func chooseTint(_ sender: NSMenuItem) {
         guard let choice = Tint(rawValue: sender.title) else { return }
         defaults.set(choice.rawValue, forKey: "backgroundTint")
-        panels.forEach { $0.apply(choice) }
+        paint()
     }
+
+    var opacity: Double {
+        defaults.object(forKey: "backgroundOpacity") as? Double ?? Tint.defaultOpacity
+    }
+
+    @objc func changeOpacity(_ sender: NSSlider) {
+        defaults.set(sender.doubleValue, forKey: "backgroundOpacity")
+        paint()
+    }
+
+    private func paint() { panels.forEach { $0.apply(background, opacity: opacity) } }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -48,6 +59,10 @@ final class App: NSObject, NSApplicationDelegate {
             }
             #endif
             guard try claim(root) else { return NSApp.terminate(nil) }
+            // Reduce Transparency can be switched while notes are open.
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.paint() } }
             store = try Store(url: root.appending(path: "notes.sqlite"))
             status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             status.button?.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Floating Notes")
@@ -101,12 +116,12 @@ final class App: NSObject, NSApplicationDelegate {
                 panels.remove(at: index)
                 panels.append(lastFocused)
             }
-            previous = panels.last?.frame
+            previous = panels.last?.fullFrame
             panels.forEach { $0.orderOut(nil) }
             returnFocus()
             return
         }
-        if restoreGroup(), panels.isEmpty { open(Note()) }
+        if restoreGroup(), panels.isEmpty { open(blank()) }
     }
 
     // Alerts activate this app. Once no note is visible, step aside so the previous app gets the keyboard back.
@@ -127,7 +142,8 @@ final class App: NSObject, NSApplicationDelegate {
         }
 
         for panel in panels {
-            panel.setFrame(placement.fit(panel.frame), display: true)
+            if panel.settledFrame == panel.frame { panel.setFrame(placement.fit(panel.frame), display: true) }
+            if !panel.isVisible { panel.reveal() }
             panel.orderFrontRegardless()
         }
         panels.last?.makeKeyAndOrderFront(nil)
@@ -143,7 +159,15 @@ final class App: NSObject, NSApplicationDelegate {
 
     @objc func newNote() {
         guard panels.contains(where: { $0.isVisible }) || restoreGroup() else { return }
-        open(Note())
+        open(blank())
+    }
+
+    /// A new note in the color after the last one used.
+    private func blank() -> Note {
+        let last = panels.last?.note.accent ?? defaults.string(forKey: "lastAccent").flatMap(Accent.init)
+        let note = Note(accent: last?.next ?? .lime)
+        defaults.set(note.accent.rawValue, forKey: "lastAccent")
+        return note
     }
 
     func open(_ note: Note) {
@@ -154,21 +178,23 @@ final class App: NSObject, NSApplicationDelegate {
         let layout = placement
         let center = layout.fallback
         let initial = CGRect(x: center.midX - 200, y: center.midY - 220, width: 400, height: 440)
-        let anchor = lastFocused?.frame ?? panels.last?.frame ?? previous ?? initial
+        let anchor = lastFocused?.fullFrame ?? panels.last?.fullFrame ?? previous ?? initial
         let frame = layout.place(note.frame ?? anchor, avoiding: panels.map(\.frame))
         let panel = Panel(note, store: store, frame: frame)
-        panel.apply(background)
+        panel.apply(background, opacity: opacity)
+        panel.fit = { [weak self] in self?.placement.fit($0) ?? $0 }
         panel.didFocus = { [weak self, weak panel] in self?.lastFocused = panel }
         panel.report = { [weak self] in self?.show($0) }
         panel.didClose = { [weak self, weak panel] in
-            self?.previous = panel?.frame
+            self?.previous = panel?.fullFrame
             if self?.lastFocused === panel { self?.lastFocused = nil }
             self?.panels.removeAll { $0 === panel }
             self?.returnFocus()
         }
         panels.append(panel)
+        panel.reveal()
         panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(panel.editor)
+        panel.makeFirstResponder(note.collapsed ? panel.header : panel.editor)
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
@@ -182,7 +208,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if let frame = lastFocused?.frame ?? panels.last?.frame { previous = frame }
+        if let frame = lastFocused?.fullFrame ?? panels.last?.fullFrame { previous = frame }
         guard panels.allSatisfy({ $0.flush() }) else { return .terminateCancel }
         cleanSmokeFixture()
         return .terminateNow
@@ -203,6 +229,8 @@ extension App: NSMenuDelegate {
         if let current, current.isVisible, panels.contains(current) {
             let save = item("Save and Exit", #selector(Panel.saveAndExit), key: "s")
             save.target = current
+            item(current.note.collapsed ? "Expand Note" : "Collapse Note", #selector(Panel.toggleCollapsed), key: "m")
+                .target = current
         }
         let colors = NSMenu()
         for choice in Tint.allCases {
@@ -211,12 +239,20 @@ extension App: NSMenuDelegate {
             entry.state = background == choice ? .on : .off
             let swatch = NSImage(size: NSSize(width: 14, height: 14))
             swatch.lockFocus()
-            choice.color.setFill()
+            choice.dark.setFill()
             NSBezierPath(ovalIn: NSRect(x: 1, y: 1, width: 12, height: 12)).fill()
             swatch.unlockFocus()
             entry.image = swatch
         }
         menu.addItem(withTitle: "Background Tint", action: nil, keyEquivalent: "").submenu = colors
+        let slider = NSSlider(value: opacity, minValue: 0.15, maxValue: 1, target: self, action: #selector(changeOpacity))
+        slider.frame = CGRect(x: 14, y: 2, width: 172, height: 24)
+        slider.setAccessibilityLabel("Background opacity")
+        let holder = NSView(frame: CGRect(x: 0, y: 0, width: 200, height: 28))
+        holder.addSubview(slider)
+        let levels = NSMenu()
+        levels.addItem(withTitle: "", action: nil, keyEquivalent: "").view = holder
+        menu.addItem(withTitle: "Background Opacity", action: nil, keyEquivalent: "").submenu = levels
         let shortcuts = NSMenu()
         for choice in Binding.allCases {
             let entry = shortcuts.addItem(withTitle: choice.rawValue, action: #selector(chooseShortcut), keyEquivalent: "")
@@ -229,8 +265,7 @@ extension App: NSMenuDelegate {
         }
         do {
             for note in try store.load().filter({ $0.saved }) {
-                let name = String(note.text.split(separator: "\n").first?.prefix(40) ?? "")
-                item(name.isEmpty ? "Untitled" : name, #selector(reopen)).representedObject = note
+                item(String(note.heading.prefix(40)), #selector(reopen)).representedObject = note
             }
         } catch { show(error) }
         menu.addItem(.separator())

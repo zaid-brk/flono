@@ -77,6 +77,59 @@ final class DraftTests: XCTestCase {
         XCTAssertTrue(try claim(other))
     }
 
+    func testNotesFromEarlierBuildsStillOpen() throws {
+        let old = #"{"id":"6F1F4E0C-6C5B-4D0B-9C64-0C2B7C1B8E11","text":"\n Old note","saved":true,"cursor":3,"modified":1}"#
+        let note = try JSONDecoder().decode(Note.self, from: Data(old.utf8))
+        XCTAssertEqual(note.heading, "Old note")
+        XCTAssertEqual(note.accent, .lime)
+        XCTAssertFalse(note.collapsed)
+    }
+
+    @MainActor func testTitleAloneIsWorthKeeping() throws {
+        let app = try launch(url)
+        let panel = try XCTUnwrap(app.panels.first)
+        panel.titleField.stringValue = "Groceries"
+        var asked = 0
+        panel.askBeforeClosing = { asked += 1; return .save }
+        panel.requestClose()
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(try app.store.load().first?.heading, "Groceries")
+    }
+
+    @MainActor func testCollapseKeepsPlaceAndSize() throws {
+        let app = try launch(url)
+        let panel = try XCTUnwrap(app.panels.first)
+        defer { app.panels.forEach { $0.orderOut(nil) } }
+        panel.editor.string = (1...200).map { "Line \($0)" }.joined(separator: "\n")
+        panel.editor.setSelectedRange(NSRange(location: 900, length: 4))
+        panel.editor.scrollRangeToVisible(NSRange(location: 900, length: 4))
+        let before = panel.current
+        XCTAssertGreaterThan(before.scroll, 0)
+        let full = panel.frame
+        panel.toggleCollapsed()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertEqual(panel.frame.size, Panel.strip)
+        XCTAssertEqual(CGPoint(x: panel.frame.maxX, y: panel.frame.maxY), CGPoint(x: full.maxX, y: full.maxY))
+        XCTAssertTrue(panel.firstResponder === panel.header)
+        XCTAssertEqual(panel.fullFrame, full)
+        // Survives a restart while collapsed.
+        XCTAssertTrue(panel.flush())
+        let again = Panel(try XCTUnwrap(app.store.load().first), store: app.store, frame: panel.frame)
+        for each in [panel, again] {
+            each.toggleCollapsed()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            XCTAssertEqual(each.frame, full)
+            XCTAssertEqual(each.current.scroll, before.scroll, accuracy: 1)
+            XCTAssertEqual(each.current.cursor, 900)
+        }
+        XCTAssertEqual(panel.editor.selectedRange(), NSRange(location: 900, length: 4))
+        // A new note opened from a strip gets a normal size.
+        panel.toggleCollapsed()
+        app.newNote()
+        XCTAssertEqual(app.panels.last?.frame.size, full.size)
+        XCTAssertNotEqual(app.panels.last?.note.accent, panel.note.accent)
+    }
+
     @MainActor func testThreeNotesKeepStackingOrder() throws {
         let app = try launch(url)
         app.newNote()
