@@ -5,7 +5,10 @@ extension App {
     // Run inside the bundled process to exercise the real launch and termination paths.
     func checkMenu() {
         guard defaults !== UserDefaults.standard else { exit(6) }
-        guard let menu = status.menu, status.button?.image != nil,
+        guard let menu = status.menu, let icon = status.button?.image,
+              icon.isTemplate, icon.accessibilityDescription == "Flono", icon.size == NSSize(width: 18, height: 18),
+              let file = Bundle.main.url(forResource: "Flono", withExtension: "icns"),
+              NSImage(contentsOf: file)?.isValid == true,
               NSApp.activationPolicy() == .accessory, panels.isEmpty else { exit(1) }
         menuNeedsUpdate(menu)
         guard let show = menu.item(withTitle: "Show Notes"),
