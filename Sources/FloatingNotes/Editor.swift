@@ -413,10 +413,16 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     }
 
     /// The cursor cannot sit in front of a bullet or box. Moving left from the first letter goes to the line above.
+    /// A selection never starts between a mark and its space, which an input method could otherwise split.
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
-        guard !exact, ranges.count == 1, let range = ranges.first?.rangeValue, range.length == 0,
-              range.location <= storage.length else {
+        guard !exact, ranges.count == 1, let range = ranges.first?.rangeValue, range.upperBound <= storage.length else {
             return super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        }
+        if range.length > 0 {
+            let line = line(at: range.location)
+            let start = mark(in: line) != nil && range.location == line.location + 1 ? line.location : range.location
+            let fixed = NSRange(location: start, length: range.upperBound - start)
+            return super.setSelectedRanges([NSValue(range: fixed)], affinity: affinity, stillSelecting: stillSelecting)
         }
         let line = line(at: range.location), first = line.location + 2
         guard range.location < first, mark(in: line) != nil else {

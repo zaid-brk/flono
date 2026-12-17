@@ -220,10 +220,23 @@ final class FormatTests: XCTestCase {
             let editor = try open().editor
             type("[] one", in: editor)
             editor.setSelectedRange(NSRange(location: 1, length: 1))
+            XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 2))
             if key.isEmpty { editor.deleteBackward(nil) } else { type(key, in: editor) }
             XCTAssertEqual(editor.string, expected)
             XCTAssertNil(editor.format)
         }
+    }
+
+    @MainActor func testInputMethodOverASelectionStartingInAMark() throws {
+        let editor = try open().editor
+        type("[] one", in: editor)
+        editor.setSelectedRange(NSRange(location: 1, length: 1))
+        editor.setMarkedText("k", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        editor.setMarkedText("\u{304B}", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        editor.insertText("\u{304B}", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(editor.string, "\u{304B}one")
     }
 
     @MainActor func testReturnBeforeTheWordsKeepsTheItem() throws {

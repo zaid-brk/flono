@@ -18,6 +18,10 @@ final class CheatSheet: FloatingPanel {
             ("\u{2318}B", "Bold"),
             ("\u{2318}Return", "Check or uncheck an item"),
             ("\u{2318}Z, \u{21E7}\u{2318}Z", "Undo, redo"),
+            ("\u{2318}A, \u{2318}C, \u{2318}X, \u{2318}V", "Select all, copy, cut, paste"),
+            ("Return or Tab in the title", "Go to the text"),
+            ("\u{21E7}Tab, or \u{2191} at the very start", "Back to the title"),
+            ("Tab, then Return or Space", "Close, list, bookmark, expand"),
             ("Right-click", "Format, colors, tags and more"),
         ]),
         ("Notes", [
@@ -33,7 +37,7 @@ final class CheatSheet: FloatingPanel {
             ("\u{2191} \u{2193} and Return", "Pick a note"),
             ("#school", "Only notes with that tag"),
             ("Click a dot", "Only that bookmark color"),
-            ("Esc", "Back to the note"),
+            ("Esc or \u{2318}W", "Back to the note"),
         ]),
         ("Anywhere", [
             ("", "Show or hide notes"),
