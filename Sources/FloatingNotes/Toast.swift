@@ -33,7 +33,7 @@ final class Toast: FloatingPanel {
         orderFrontRegardless()
         countDown()
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
-            .announcement: "Note deleted. Undo Delete is in the Floating Notes menu.",
+            .announcement: "Note deleted. Undo Delete is in the Flono menu.",
             .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 

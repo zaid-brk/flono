@@ -86,9 +86,9 @@ final class App: NSObject, NSApplicationDelegate {
                 mark.accessibilityDescription = "Flono"
                 status.button?.image = mark
             } else {
-                status.button?.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Floating Notes")
+                status.button?.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Flono")
             }
-            status.button?.toolTip = "Floating Notes"
+            status.button?.toolTip = "Flono"
             status.menu = NSMenu()
             status.menu?.delegate = self
             if testing { toggle() }
@@ -399,7 +399,7 @@ extension App: NSMenuDelegate {
         _ = item("All Notes", #selector(showList), key: "k")
         _ = item("Recently Deleted", #selector(showDeleted))
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Floating Notes", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
+        menu.addItem(withTitle: "Quit Flono", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
     }
 
     @objc func reopen(_ sender: NSMenuItem) {
