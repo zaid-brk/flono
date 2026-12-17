@@ -267,6 +267,8 @@ final class App: NSObject, NSApplicationDelegate {
     // MARK: Deleting
 
     private func offerUndo(_ note: Note, from frame: CGRect?) {
+        // An open list would still offer the deleted note.
+        list.orderOut(nil)
         tint(toast, note.tint ?? background)
         let size = Panel.strip, old = frame ?? placement.fallback
         toast.show(at: placement.fit(CGRect(x: old.maxX - size.width, y: old.maxY - size.height,
@@ -276,13 +278,18 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Works from the stored note, never from the caller's copy. That could be older than
+    /// what is stored, or belong to a note that has since been erased.
     private func undelete(_ note: Note) -> Note? {
-        var value = note
-        value.deleted = nil
-        do { try store.flush(value) } catch { show(error); return nil }
-        // A leftover Undo would later write this old copy over newer edits.
-        toast.dismiss()
-        return value
+        do {
+            guard var value = try store.load().first(where: { $0.id == note.id }) else { return nil }
+            if value.deleted != nil {
+                value.deleted = nil
+                try store.flush(value)
+            }
+            toast.dismiss()
+            return value
+        } catch { show(error); return nil }
     }
 
     private func erase(_ notes: [Note]) {

@@ -167,8 +167,9 @@ class TabButton: NSButton {
     // As with the bookmark, a click must not take the cursor out of the text.
     override var acceptsFirstResponder: Bool { NSApp.currentEvent?.type != .leftMouseDown }
     // Buttons normally join the Tab order only with Full Keyboard Access on.
-    override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+    // A window that never takes the keyboard has to act on the first click.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { window?.canBecomeKey == false }
 
     func style(_ label: String, _ target: AnyObject, _ action: Selector) {
         title = label

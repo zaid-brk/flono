@@ -447,7 +447,9 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         case "n": (NSApp.delegate as? App)?.newNote()
         case "m": toggleCollapsed()
         case "k": showList()
-        case "\u{7f}" where !(firstResponder is NSTextView): deleteNote()
+        case "\u{7f}" where !(firstResponder is NSTextView):
+            // Holding the keys must not go on to delete the next note.
+            if !event.isARepeat { deleteNote() }
         default: return super.performKeyEquivalent(with: event)
         }
         return true

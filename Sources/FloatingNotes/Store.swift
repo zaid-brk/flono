@@ -94,6 +94,10 @@ final class Store {
         try execute("CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, document BLOB NOT NULL)")
         // Overwrite erased notes instead of leaving their text in the file.
         try execute("PRAGMA secure_delete = ON")
+        // Files from earlier builds can still hold old text in unused pages. Clean them once.
+        var version = 0
+        try execute("PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
+        if version == 0, (try? execute("VACUUM")) != nil { try? execute("PRAGMA user_version = 1") }
     }
 
     deinit { sqlite3_close(db) }
