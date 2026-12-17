@@ -18,4 +18,4 @@ Choose Background Tint in the menu bar to change all panels to Pine, Purple, Mid
 
 Stage 1 covers plain text, panel management and draft persistence. The library, rich editor, search, reminders, backups and locking are still planned. Avoid sensitive content. Local data is unencrypted in `~/Library/Application Support/FloatingNotes/notes.sqlite`.
 
-To test separately, quit the running copy and run `open ".build/Floating Notes.app" --args --qa`. This opens a panel with a temporary database in the user temporary directory under `FloatingNotes-QA`. Do not use this mode for personal notes.
+To test separately, quit the running copy and run `open ".build/Floating Notes.app" --args --qa`. This opens a panel with its own preferences and a temporary database in the user temporary directory, both named after the bundle identifier plus `.qa`. Do not use this mode for personal notes.

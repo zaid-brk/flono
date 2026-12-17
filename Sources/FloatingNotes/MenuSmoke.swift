@@ -15,9 +15,23 @@ extension App {
               panel.firstResponder === panel.editor, panel.editor.string.isEmpty else { exit(3) }
         panel.editor.insertText("A", replacementRange: NSRange(location: 0, length: 0))
         guard panel.editor.string == "A" else { exit(4) }
-        print("Quiet launch, status menu, Show Notes, focus and first character passed")
+        checkFocusReturn(panel)
+        print("Quiet launch, status menu, Show Notes, focus, first character and focus return passed")
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { exit(5) }
         menu.performActionForItem(at: menu.index(of: quit))
+    }
+
+    private func checkFocusReturn(_ panel: Panel) {
+        let alert = NSAlert()
+        RunLoop.main.add(Timer(timeInterval: 0.5, repeats: false) { _ in NSApp.abortModal() }, forMode: .modalPanel)
+        _ = alert.runModal()
+        alert.window.orderOut(nil)
+        toggle()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        guard !panel.isVisible, NSWorkspace.shared.frontmostApplication != .current else { exit(7) }
+        toggle()
+        guard panel.isVisible, panel.isKeyWindow, panel.firstResponder === panel.editor,
+              panel.editor.string == "A" else { exit(8) }
     }
 }
 #endif

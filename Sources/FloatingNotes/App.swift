@@ -33,10 +33,10 @@ final class App: NSObject, NSApplicationDelegate {
             let testing = CommandLine.arguments.contains("--qa")
             var root = URL.applicationSupportDirectory.appending(path: "FloatingNotes")
             if testing {
-                let name = Bundle.main.bundleIdentifier == "com.zaidbrk.FloatingNotes.preview"
-                    ? "FloatingNotes-Preview" : "FloatingNotes-QA"
+                // Per-bundle, so two QA builds running side by side never share notes or settings.
+                let name = (Bundle.main.bundleIdentifier ?? "com.zaidbrk.FloatingNotes") + ".qa"
                 root = FileManager.default.temporaryDirectory.appending(path: name)
-                defaults = UserDefaults(suiteName: "com.zaidbrk." + name)!
+                defaults = UserDefaults(suiteName: name)!
             }
             #if DEBUG
             if CommandLine.arguments.contains("--smoke-test") {
@@ -96,12 +96,21 @@ final class App: NSObject, NSApplicationDelegate {
             }
             previous = panels.last?.frame
             panels.forEach { $0.orderOut(nil) }
+            returnFocus()
             return
         }
         if restoreGroup(), panels.isEmpty { open(Note()) }
     }
 
+    // Alerts activate this app. Once no note is visible, step aside so the previous app gets the keyboard back.
+    private func returnFocus() {
+        guard !panels.contains(where: { $0.isVisible }),
+              NSWorkspace.shared.frontmostApplication == .current else { return }
+        NSApp.hide(nil)
+    }
+
     private func restoreGroup() -> Bool {
+        NSApp.unhideWithoutActivation()
         if !started {
             do {
                 let drafts = try store.load().filter { !$0.saved }
@@ -148,6 +157,7 @@ final class App: NSObject, NSApplicationDelegate {
             self?.previous = panel?.frame
             if self?.lastFocused === panel { self?.lastFocused = nil }
             self?.panels.removeAll { $0 === panel }
+            self?.returnFocus()
         }
         panels.append(panel)
         panel.makeKeyAndOrderFront(nil)
