@@ -431,6 +431,16 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         didDelete?(value)
     }
 
+    var isHeld: (UInt16) -> Bool = { CGEventSource.keyState(.combinedSessionState, key: $0) }
+
+    /// Closing at once would send the repeats of a held Command-Delete to the next note, or to the
+    /// app underneath, and delete something there. Until the key is up, this note keeps the keyboard.
+    private func deleteOnRelease(of key: UInt16) {
+        guard isVisible else { return }
+        guard isHeld(key) else { return deleteNote() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.deleteOnRelease(of: key) }
+    }
+
     func windowDidBecomeKey(_ notification: Notification) { didFocus?() }
 
     func windowWillClose(_ notification: Notification) { didClose?() }
@@ -448,8 +458,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         case "m": toggleCollapsed()
         case "k": showList()
         case "\u{7f}" where !(firstResponder is NSTextView):
-            // Holding the keys must not go on to delete the next note.
-            if !event.isARepeat { deleteNote() }
+            if !event.isARepeat { deleteOnRelease(of: event.keyCode) }
         default: return super.performKeyEquivalent(with: event)
         }
         return true

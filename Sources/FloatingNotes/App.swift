@@ -282,7 +282,10 @@ final class App: NSObject, NSApplicationDelegate {
     /// what is stored, or belong to a note that has since been erased.
     private func undelete(_ note: Note) -> Note? {
         do {
-            guard var value = try store.load().first(where: { $0.id == note.id }) else { return nil }
+            guard var value = try store.load().first(where: { $0.id == note.id }) else {
+                toast.dismiss()
+                return nil
+            }
             if value.deleted != nil {
                 value.deleted = nil
                 try store.flush(value)

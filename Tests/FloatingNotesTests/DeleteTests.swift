@@ -114,6 +114,7 @@ final class DeleteTests: XCTestCase {
         app.toast.undoPressed()
         XCTAssertTrue(try app.store.load().isEmpty)
         XCTAssertTrue(app.panels.isEmpty)
+        XCTAssertFalse(app.toast.isVisible)
     }
 
     func testTextLeftByEarlierBuildsIsCleaned() throws {
@@ -242,9 +243,15 @@ final class DeleteTests: XCTestCase {
         XCTAssertFalse(press("\u{7f}", in: panel))
         XCTAssertTrue(panel.isVisible)
         panel.toggleCollapsed()
-        XCTAssertTrue(press("\u{7f}", repeated: true, in: panel))
-        XCTAssertTrue(panel.isVisible)
+        // While the keys are held the note stays and takes the repeats.
+        var held = true
+        panel.isHeld = { _ in held }
         XCTAssertTrue(press("\u{7f}", in: panel))
+        XCTAssertTrue(press("\u{7f}", repeated: true, in: panel))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertTrue(panel.isVisible)
+        held = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         XCTAssertFalse(panel.isVisible)
         XCTAssertNotNil(try app.store.load().first?.deleted)
     }
