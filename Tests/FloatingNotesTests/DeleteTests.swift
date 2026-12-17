@@ -1,0 +1,195 @@
+import AppKit
+import SQLite3
+import XCTest
+@testable import FloatingNotes
+
+final class DeleteTests: XCTestCase {
+    private let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: url)
+        super.tearDown()
+    }
+
+    @MainActor private func launch(_ notes: [Note] = []) throws -> App {
+        _ = NSApplication.shared
+        let app = App()
+        let suite = UUID().uuidString
+        app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        app.store = try Store(url: url)
+        for note in notes { try app.store.flush(note) }
+        addTeardownBlock { @MainActor in
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            app.toast.dismiss()
+            app.list.orderOut(nil)
+            app.panels.forEach { $0.orderOut(nil) }
+        }
+        app.toggle()
+        return app
+    }
+
+    private func gone(_ title: String, days: Double, saved: Bool = true) -> Note {
+        var note = Note(text: "body of " + title, saved: saved, title: title)
+        note.deleted = Date(timeIntervalSinceNow: -days * 86400)
+        return note
+    }
+
+    @MainActor private func press(_ key: String, in panel: Panel) -> Bool {
+        panel.performKeyEquivalent(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: key,
+            charactersIgnoringModifiers: key, isARepeat: false, keyCode: 51)!)
+    }
+
+    @MainActor func testDeleteThenUndoBringsEverythingBack() throws {
+        let app = try launch()
+        app.newNote()
+        app.newNote()
+        let others = Array(app.panels.prefix(2))
+        let frames = others.map(\.frame)
+        let panel = try XCTUnwrap(app.panels.last)
+        panel.editor.string = "Keep me"
+        panel.titleField.stringValue = "Title"
+        panel.ribbon.choose?()
+        let purple = NSMenuItem()
+        purple.representedObject = Tint.purple
+        panel.chooseColor(purple)
+        XCTAssertTrue(panel.flush(save: true))
+        // Not written yet when the note is deleted.
+        panel.editor.string = "Keep me, edited"
+        let before = panel.current
+        panel.deleteNote()
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertEqual(app.panels, others)
+        XCTAssertEqual(others.map(\.frame), frames)
+        XCTAssertTrue(app.toast.isVisible)
+        app.showList()
+        XCTAssertTrue(app.list.shown.isEmpty)
+        app.showDeleted()
+        XCTAssertEqual(app.list.shown.map(\.title), ["Title"])
+        app.toast.undoPressed()
+        XCTAssertFalse(app.toast.isVisible)
+        let back = try XCTUnwrap(app.panels.last)
+        XCTAssertEqual(back.current, before)
+        XCTAssertNil(try app.store.load().first { $0.id == before.id }?.deleted)
+    }
+
+    @MainActor func testUndoCannotOverwriteANoteRestoredFromTheList() throws {
+        let app = try launch()
+        let panel = try XCTUnwrap(app.panels.first)
+        panel.editor.string = "Old"
+        panel.deleteNote()
+        app.showDeleted()
+        app.list.restoreButton.performClick(nil)
+        XCTAssertFalse(app.toast.isVisible)
+        let back = try XCTUnwrap(app.panels.last)
+        back.editor.string = "Newer"
+        XCTAssertTrue(back.flush())
+        app.toast.undoPressed()
+        XCTAssertEqual(try app.store.load().map(\.text), ["Newer"])
+    }
+
+    @MainActor func testFailedDeleteKeepsTheNoteOpen() throws {
+        let app = try launch()
+        let panel = try XCTUnwrap(app.panels.first)
+        panel.editor.string = "Stay"
+        XCTAssertTrue(panel.flush(save: true))
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil), SQLITE_OK)
+        var errors = 0
+        panel.report = { _ in errors += 1 }
+        panel.deleteNote()
+        XCTAssertEqual(errors, 1)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(app.toast.isVisible)
+        XCTAssertNil(panel.note.deleted)
+        XCTAssertEqual(sqlite3_exec(db, "ROLLBACK", nil, nil, nil), SQLITE_OK)
+        XCTAssertTrue(panel.flush())
+        XCTAssertNil(try app.store.load().first?.deleted)
+    }
+
+    @MainActor func testDeletedDraftStaysDeletedAfterRestartAndBlankOnesLeaveNoTrace() throws {
+        let app = try launch()
+        let blank = try XCTUnwrap(app.panels.first)
+        blank.deleteNote()
+        XCTAssertFalse(app.toast.isVisible)
+        XCTAssertTrue(try app.store.load().isEmpty)
+        app.newNote()
+        let draft = try XCTUnwrap(app.panels.last)
+        draft.editor.string = "Draft"
+        draft.deleteNote()
+        let again = try launch()
+        XCTAssertEqual(again.panels.map(\.editor.string), [""])
+        // Restoring an unsaved draft opens it, since it is not in the saved list.
+        again.showDeleted()
+        again.list.restoreButton.performClick(nil)
+        XCTAssertEqual(again.panels.last?.editor.string, "Draft")
+        XCTAssertFalse(try XCTUnwrap(again.store.load().first).saved)
+    }
+
+    @MainActor func testTrashButtonsAreReachableByKeyboard() throws {
+        let app = try launch([gone("First", days: 1)])
+        app.showDeleted()
+        let list = app.list
+        list.filter.currentEditor()?.doCommand(by: #selector(NSResponder.insertTab))
+        XCTAssertTrue(list.firstResponder === list.restoreButton)
+        list.selectNextKeyView(nil)
+        XCTAssertTrue(list.firstResponder === list.eraseButton)
+        list.selectNextKeyView(nil)
+        XCTAssertTrue(list.firstResponder === list.emptyButton)
+        list.selectNextKeyView(nil)
+        XCTAssertNotNil(list.filter.currentEditor())
+        list.filter.currentEditor()?.doCommand(by: #selector(NSResponder.insertBacktab))
+        XCTAssertTrue(list.firstResponder === list.emptyButton)
+        list.cancelOperation(nil)
+        XCTAssertFalse(list.isVisible)
+    }
+
+    @MainActor func testCommandDeleteOnlyOutsideText() throws {
+        let app = try launch()
+        let panel = try XCTUnwrap(app.panels.first)
+        panel.editor.string = "Words"
+        XCTAssertFalse(press("\u{7f}", in: panel))
+        panel.makeFirstResponder(panel.titleField)
+        XCTAssertFalse(press("\u{7f}", in: panel))
+        XCTAssertTrue(panel.isVisible)
+        panel.toggleCollapsed()
+        XCTAssertTrue(press("\u{7f}", in: panel))
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNotNil(try app.store.load().first?.deleted)
+    }
+
+    @MainActor func testNotesExpireAfterThirtyDays() throws {
+        XCTAssertEqual(gone("", days: 0).daysLeft(), 30)
+        XCTAssertEqual(gone("", days: 29.5).daysLeft(), 1)
+        XCTAssertEqual(gone("", days: 30.01).daysLeft(), 0)
+        XCTAssertNil(Note().daysLeft())
+        var kept = Note(text: "Old but not deleted", saved: true)
+        kept.modified = .distantPast
+        let app = try launch([gone("Newer", days: 1), gone("Last day", days: 29.5), gone("Due", days: 31), kept])
+        app.showDeleted()
+        XCTAssertEqual(app.list.shown.map(\.title), ["Newer", "Last day"])
+        XCTAssertEqual(try app.store.load().count, 3)
+    }
+
+    @MainActor func testPermanentDeletionAsksAndLeavesNoText() throws {
+        let app = try launch([gone("First", days: 1), gone("Second", days: 2), gone("Third", days: 3)])
+        var asked = [String]()
+        var answer = false
+        app.confirm = { asked.append($0); return answer }
+        app.showDeleted()
+        app.list.eraseButton.performClick(nil)
+        XCTAssertEqual(try app.store.load().count, 3)
+        XCTAssertTrue(app.list.isVisible)
+        answer = true
+        app.list.eraseButton.performClick(nil)
+        XCTAssertEqual(app.list.shown.map(\.title), ["Second", "Third"])
+        XCTAssertNil(try Data(contentsOf: url).range(of: Data("body of First".utf8)))
+        app.list.emptyButton.performClick(nil)
+        XCTAssertTrue(try app.store.load().isEmpty)
+        XCTAssertEqual(app.list.emptyLabel.stringValue, "Nothing deleted")
+        XCTAssertTrue(app.list.emptyButton.isHidden)
+        XCTAssertEqual(asked.last, "Delete 2 notes permanently?")
+    }
+}

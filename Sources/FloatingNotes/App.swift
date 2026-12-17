@@ -8,6 +8,18 @@ final class App: NSObject, NSApplicationDelegate {
     var panels = [Panel]()
     weak var lastFocused: Panel?
     let list = NotesList()
+    let toast = Toast()
+    var confirm: (String) -> Bool = { question in
+        let alert = NSAlert()
+        alert.messageText = question
+        alert.informativeText = "You can't undo this."
+        let delete = alert.addButton(withTitle: "Delete")
+        delete.hasDestructiveAction = true
+        // Return must not erase anything by accident.
+        delete.keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
     var previous: CGRect? {
         get {
             guard let string = defaults.string(forKey: "lastPanelFrame") else { return nil }
@@ -65,6 +77,7 @@ final class App: NSObject, NSApplicationDelegate {
                 forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
             ) { [weak self] _ in MainActor.assumeIsolated { self?.paint() } }
             store = try Store(url: root.appending(path: "notes.sqlite"))
+            _ = try? deletedNotes()
             status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             status.button?.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Floating Notes")
             status.button?.toolTip = "Floating Notes"
@@ -137,7 +150,7 @@ final class App: NSObject, NSApplicationDelegate {
         NSApp.unhideWithoutActivation()
         if !started {
             do {
-                let drafts = try store.load().filter { !$0.saved }
+                let drafts = try store.load().filter { !$0.saved && $0.deleted == nil }
                 started = true
                 for note in drafts.reversed() { open(note) }
             } catch { show(error); return false }
@@ -186,6 +199,7 @@ final class App: NSObject, NSApplicationDelegate {
         panel.apply(background, opacity: opacity)
         panel.fit = { [weak self] in self?.placement.fit($0) ?? $0 }
         panel.didFocus = { [weak self, weak panel] in self?.lastFocused = panel }
+        panel.didDelete = { [weak self, weak panel] in self?.offerUndo($0, from: panel?.settledFrame) }
         panel.openList = { [weak self] in self?.showList() }
         panel.report = { [weak self] in self?.show($0) }
         panel.didClose = { [weak self, weak panel] in
@@ -204,29 +218,83 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// Saved notes, newest first, with the latest text of any that are open.
     private func savedNotes() throws -> [Note] {
-        try store.load().filter(\.saved)
+        try store.load().filter { $0.saved && $0.deleted == nil }
             .map { note in panels.first { $0.note.id == note.id }?.current ?? note }
             .sorted { $0.modified > $1.modified }
     }
 
-    @objc func showList() {
+    /// Deleted notes, latest first. Those past their 30 days are erased on the way.
+    private func deletedNotes() throws -> [Note] {
+        let all = try store.load().filter { $0.deleted != nil }
+        let due = all.filter { $0.daysLeft()! <= 0 }
+        // A failure here can wait for the next look. Due notes are never shown either way.
+        if !due.isEmpty { try? store.erase(due) }
+        return all.filter { $0.daysLeft()! > 0 }.sorted { $0.deleted! > $1.deleted! }
+    }
+
+    @objc func showList() { present(trash: false) }
+    @objc func showDeleted() { present(trash: true) }
+
+    private func present(trash: Bool) {
         let notes: [Note]
-        do { notes = try savedNotes() } catch { return show(error) }
+        do { notes = try trash ? deletedNotes() : savedNotes() } catch { return show(error) }
         let origin = panels.first { $0.isKeyWindow }
         let layout = placement
-        let size = NotesList.fullSize
+        let size = NotesList.fullSize(trash: trash)
         let around = origin?.settledFrame ?? layout.fallback
         // Over the note in use, just below its title. Otherwise in the upper middle of the screen.
         let top = origin == nil ? around.maxY - around.height / 5 : around.maxY - min(76, around.height + 8)
-        list.backdrop.color = background.color
-        list.backdrop.opacity = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : max(opacity, 0.8)
-        list.choose = { [weak self] in self?.bringUp($0) }
+        tint(list, background)
+        list.choose = { [weak self] in
+            guard let self, let note = trash ? self.undelete($0) : $0 else { return }
+            self.bringUp(note)
+        }
+        list.erase = { [weak self] in self?.erase($0) }
         list.cancel = { [weak self, weak origin] in
             self?.list.orderOut(nil)
             if let origin, origin.isVisible { origin.makeKeyAndOrderFront(nil) } else { self?.returnFocus() }
         }
-        list.show(notes, at: layout.fit(CGRect(x: around.midX - size.width / 2, y: top - size.height,
+        list.show(notes, trash: trash, at: layout.fit(CGRect(x: around.midX - size.width / 2, y: top - size.height,
                                                width: size.width, height: size.height)))
+    }
+
+    /// Small windows need a denser background than notes do to stay readable over text.
+    private func tint(_ panel: FloatingPanel, _ tint: Tint) {
+        panel.backdrop.color = tint.color
+        panel.backdrop.opacity = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : max(opacity, 0.8)
+    }
+
+    // MARK: Deleting
+
+    private func offerUndo(_ note: Note, from frame: CGRect?) {
+        tint(toast, note.tint ?? background)
+        let size = Panel.strip, old = frame ?? placement.fallback
+        toast.show(at: placement.fit(CGRect(x: old.maxX - size.width, y: old.maxY - size.height,
+                                            width: size.width, height: size.height))) { [weak self] in
+            guard let self, let note = self.undelete(note) else { return }
+            if self.panels.contains(where: { $0.isVisible }) || self.restoreGroup() { self.open(note) }
+        }
+    }
+
+    private func undelete(_ note: Note) -> Note? {
+        var value = note
+        value.deleted = nil
+        do { try store.flush(value) } catch { show(error); return nil }
+        // A leftover Undo would later write this old copy over newer edits.
+        toast.dismiss()
+        return value
+    }
+
+    private func erase(_ notes: [Note]) {
+        guard let first = notes.first else { return }
+        let name = notes.count == 1 ? "\u{201C}" + first.heading.prefix(40) + "\u{201D}" : "\(notes.count) notes"
+        if confirm("Delete \(name) permanently?") {
+            // Undo must not bring back a note that was just erased.
+            toast.dismiss()
+            do { try store.erase(notes) } catch { return show(error) }
+        }
+        // The question took the keyboard, which closed the list.
+        showDeleted()
     }
 
     /// Opens a saved note, or raises it if it is already open, ready for typing.
@@ -275,7 +343,9 @@ extension App: NSMenuDelegate {
             save.target = current
             item(current.note.collapsed ? "Expand Note" : "Collapse Note", #selector(Panel.toggleCollapsed), key: "m")
                 .target = current
+            item("Delete Note", #selector(Panel.deleteNote), key: "\u{8}").target = current
         }
+        if toast.isVisible { item("Undo Delete", #selector(Toast.undoPressed)).target = toast }
         let colors = NSMenu()
         for choice in Tint.allCases {
             let entry = colors.addItem(withTitle: choice.rawValue, action: #selector(chooseTint), keyEquivalent: "")
@@ -309,6 +379,7 @@ extension App: NSMenuDelegate {
             }
         } catch { show(error) }
         _ = item("All Notes", #selector(showList), key: "k")
+        _ = item("Recently Deleted", #selector(showDeleted))
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Floating Notes", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
     }
