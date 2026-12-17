@@ -125,7 +125,7 @@ final class ListTests: XCTestCase {
         app.open(old)
         defer { app.panels.forEach { $0.orderOut(nil) } }
         let panel = try XCTUnwrap(app.panels.last)
-        panel.ribbon.choose?()
+        panel.chooseAccent(swatches(in: panel.accentMenu())[1])
         panel.toggleCollapsed()
         panel.toggleCollapsed()
         XCTAssertEqual(panel.current.modified, old.modified)

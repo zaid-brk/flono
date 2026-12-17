@@ -61,7 +61,7 @@ final class NotesTests: XCTestCase {
         let menu = NSMenu()
         app.menuNeedsUpdate(menu)
         let colors = try XCTUnwrap(menu.item(withTitle: "Background Tint")?.submenu)
-        let purple = try XCTUnwrap(colors.item(withTitle: "Purple"))
+        let purple = try XCTUnwrap(swatches(in: colors).first { $0.title == "Purple" })
         app.chooseTint(purple)
         XCTAssertEqual(app.background, .purple)
         XCTAssertEqual(UserDefaults(suiteName: suite)?.string(forKey: "backgroundTint"), "Purple")
