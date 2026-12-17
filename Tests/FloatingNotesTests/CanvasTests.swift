@@ -119,6 +119,17 @@ final class CanvasTests: XCTestCase {
         XCTAssertTrue(panel.firstResponder === editor)
         editor.undoManager?.undo()
         XCTAssertEqual(editor.placed.first?.frame, CGRect(x: 40, y: 20, width: 200, height: 100))
+        // Back through the move and the add, then forward again.
+        editor.undoManager?.undo()
+        XCTAssertEqual(editor.placed.first?.frame, CGRect(x: 0, y: 0, width: 200, height: 100))
+        editor.undoManager?.undo()
+        XCTAssertTrue(editor.pictures.isEmpty)
+        editor.undoManager?.redo()
+        editor.undoManager?.redo()
+        XCTAssertEqual(editor.placed.first?.frame, CGRect(x: 40, y: 20, width: 200, height: 100))
+        // A drag that outlives its picture does nothing.
+        picture.removeFromSuperview()
+        picture.mouseDragged(with: mouse(.leftMouseDragged, CGPoint(x: 10, y: 10)))
     }
 
     @MainActor func testDrawingAndErasing() throws {

@@ -87,7 +87,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
 
     // The page grows to hold everything on it.
     override func setFrameSize(_ size: NSSize) {
-        let bottom = subviews.filter { $0 !== ink }.map(\.frame.maxY).max() ?? 0
+        let bottom = pictures.map(\.frame.maxY).max() ?? 0
         let lines = ink.strokes.flatMap(\.points).map(\.y).max() ?? 0
         super.setFrameSize(CGSize(width: size.width, height: max(size.height, bottom + 24, lines + 24)))
         // The scroll view placed the page for the shorter height the text asked for, which can leave it
@@ -122,10 +122,16 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     }
 
     private func take(_ picture: Picture) {
-        guard let image = picture.image else { return }
         picture.removeFromSuperview()
         window?.makeFirstResponder(self)
-        undoManager?.registerUndo(withTarget: self) { $0.place(picture.id, image, picture.frame) }
+        // The same view comes back, so older undo steps that move it still apply.
+        undoManager?.registerUndo(withTarget: self) { $0.restore(picture) }
+        changedCanvas()
+    }
+
+    private func restore(_ picture: Picture) {
+        addSubview(picture, positioned: .below, relativeTo: ink)
+        undoManager?.registerUndo(withTarget: self) { $0.take(picture) }
         changedCanvas()
     }
 

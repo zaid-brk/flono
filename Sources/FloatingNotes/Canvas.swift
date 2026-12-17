@@ -74,14 +74,16 @@ final class Picture: NSImageView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard let superview else { return }
         window?.makeFirstResponder(self)
-        let point = superview!.convert(event.locationInWindow, from: nil)
+        let point = superview.convert(event.locationInWindow, from: nil)
         start = (frame, point, corner.contains(convert(event.locationInWindow, from: nil)))
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start else { return }
-        let point = superview!.convert(event.locationInWindow, from: nil)
+        // Delete or undo can take the picture away in the middle of a drag.
+        guard let start, let superview else { return }
+        let point = superview.convert(event.locationInWindow, from: nil)
         let dx = point.x - start.point.x, dy = point.y - start.point.y
         if start.corner {
             let width = max(32, start.frame.width + dx)
@@ -145,7 +147,8 @@ final class Ink: NSView {
     func stroke(near point: CGPoint) -> Int? {
         strokes.indices.last { index in
             let stroke = strokes[index], reach = stroke.width / 2 + 5
-            return zip(stroke.points, stroke.points.dropFirst() + [stroke.points.last!]).contains { a, b in
+            guard let last = stroke.points.last else { return false }
+            return zip(stroke.points, stroke.points.dropFirst() + [last]).contains { a, b in
                 distance(point, a, b) <= reach
             }
         }

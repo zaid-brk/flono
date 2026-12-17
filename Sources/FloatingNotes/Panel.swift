@@ -113,8 +113,9 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         for placed in note.images {
             // A missing picture keeps its place, so saving the note cannot lose the reference.
             let image = (try? store.image(placed.id)).flatMap { $0.flatMap(NSImage.init(data:)) }
-                ?? NSImage(systemSymbolName: "photo", accessibilityDescription: "Missing image")!
-            editor.place(placed.id, image, placed.frame, quietly: true)
+            editor.place(placed.id, image ?? NSImage(systemSymbolName: "photo", accessibilityDescription: nil)!,
+                         placed.frame, quietly: true)
+            if image == nil { editor.pictures.last?.setAccessibilityLabel("Missing image") }
         }
         editor.ink.strokes = note.ink
         editor.receiveImage = { [weak self] in self?.addImage($0, at: $1) }
