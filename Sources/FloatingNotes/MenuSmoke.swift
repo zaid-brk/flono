@@ -12,7 +12,7 @@ extension App {
               NSApp.activationPolicy() == .accessory, panels.isEmpty else { exit(1) }
         menuNeedsUpdate(menu)
         guard let show = menu.item(withTitle: "Show Notes"),
-              let quit = menu.item(withTitle: "Quit Floating Notes") else { exit(2) }
+              let quit = menu.item(withTitle: "Quit Flono") else { exit(2) }
         menu.performActionForItem(at: menu.index(of: show))
         guard panels.count == 1, let panel = panels.first, panel.isVisible,
               panel.firstResponder === panel.editor, panel.editor.string.isEmpty else { exit(3) }

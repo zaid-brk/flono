@@ -2,12 +2,13 @@
 set -eu
 cd "$(dirname "$0")"
 swift build
-app=".build/Floating Notes.app"
+name="Flono"
 identifier=com.zaidbrk.FloatingNotes
 if [ "${1:-}" = "--preview" ]; then
-    app=".build/Pine Preview.app"
+    name="Flono Preview"
     identifier=com.zaidbrk.FloatingNotes.preview
 fi
+app=".build/$name.app"
 resources="$app/Contents/Resources"
 icons=".build/Flono.iconset"
 mkdir -p "$app/Contents/MacOS" "$resources" "$icons"
@@ -18,14 +19,15 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$icons" -o "$resources/Flono.icns"
 cp Assets/FlonoTemplate.svg "$resources/"
-cp "$(swift build --show-bin-path)/FloatingNotes" "$app/Contents/MacOS/FloatingNotes.new"
-mv "$app/Contents/MacOS/FloatingNotes.new" "$app/Contents/MacOS/FloatingNotes"
+cp "$(swift build --show-bin-path)/Flono" "$app/Contents/MacOS/Flono.new"
+mv "$app/Contents/MacOS/Flono.new" "$app/Contents/MacOS/Flono"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
-    <key>CFBundleExecutable</key><string>FloatingNotes</string>
-    <key>CFBundleName</key><string>Floating Notes</string>
+    <key>CFBundleExecutable</key><string>Flono</string>
+    <key>CFBundleName</key><string>$name</string>
+    <key>CFBundleDisplayName</key><string>$name</string>
     <key>CFBundleIconFile</key><string>Flono.icns</string>
     <key>CFBundleIdentifier</key><string>$identifier</string>
     <key>CFBundlePackageType</key><string>APPL</string>

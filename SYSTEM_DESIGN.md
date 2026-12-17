@@ -1,6 +1,6 @@
-# Floating Notes for macOS
+# Flono for macOS
 
-Approved for incremental implementation. This plan supersedes the preliminary scope in ARCHITECTURE.md. Track progress in [GitHub issues](https://github.com/zaid-brk/floating-notes/issues).
+Approved for incremental implementation. This plan supersedes the preliminary scope in ARCHITECTURE.md. Track progress in [GitHub issues](https://github.com/zaid-brk/flono/issues).
 
 The daily test is whether Zaid can capture a thought while coding, get back to the same cursor, and find a half-remembered line two months later. Build for one Mac first. Revisit public distribution after regular use. Keep accounts, sync, subscriptions and external services out of the initial app.
 

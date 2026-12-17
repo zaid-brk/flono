@@ -1,4 +1,4 @@
-# Floating notes for macOS
+# Flono for macOS
 
 ## Goals and components
 
