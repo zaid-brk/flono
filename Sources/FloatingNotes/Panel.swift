@@ -5,7 +5,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     static let strip = CGSize(width: 240, height: 44)
     private static let inset: CGFloat = 24
 
-    let editor = NSTextView()
+    let editor = Editor()
     let titleField = NSTextField()
     let header = Header()
     private let page = NSView()
@@ -45,6 +45,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     var didFocus: (() -> Void)?
     var didClose: (() -> Void)?
     var openList: (() -> Void)?
+    var openCheatSheet: (() -> Void)?
     var didDelete: ((Note) -> Void)?
     var report: ((Error) -> Void)?
     /// Keeps an expanding note on screen.
@@ -101,21 +102,14 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
         editor.autoresizingMask = [.width]
         editor.isVerticallyResizable = true
         editor.maxSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         editor.textContainer?.widthTracksTextView = true
         editor.textContainer?.lineFragmentPadding = 0
         editor.drawsBackground = false
-        editor.isRichText = false
         editor.allowsUndo = true
-        editor.font = .systemFont(ofSize: 15)
-        editor.textColor = .labelColor
-        editor.defaultParagraphStyle = paragraph
-        editor.typingAttributes[.paragraphStyle] = paragraph
-        editor.string = note.text
+        editor.load(note.text, note.format)
         editor.setSelectedRange(NSRange(location: min(note.cursor, editor.string.utf16.count), length: 0))
         editor.setAccessibilityLabel("Note")
         editor.delegate = self
@@ -243,8 +237,12 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
         let item = NSMenuItem(title: "Note Color", action: nil, keyEquivalent: "")
         item.submenu = colorMenu()
-        menu.insertItem(item, at: 0)
-        menu.insertItem(.separator(), at: 1)
+        menu.insertItem(editor.formatItem(), at: 0)
+        menu.insertItem(item, at: 1)
+        menu.insertItem(.separator(), at: 2)
+        // The system's Font menu would only be undone again by the note's own formatting.
+        menu.items.first { $0.submenu?.items.contains { $0.action == #selector(NSFontManager.orderFrontFontPanel) } == true }
+            .map(menu.removeItem)
         menu.addItem(.separator())
         filingItems().forEach(menu.addItem)
         menu.addItem(deleteItem())
@@ -308,7 +306,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
     private func paintAccent() {
         ribbon.accent = note.accent
-        editor.insertionPointColor = note.accent.color
+        editor.accent = note.accent
     }
 
     func accentMenu() -> NSMenu {
@@ -423,7 +421,9 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        let atStart = editor.selectedRange() == NSRange(location: 0, length: 0)
+        // A first line that is a list item starts after its mark.
+        let first = editor.mark(in: (editor.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0)))
+        let atStart = editor.selectedRange() == NSRange(location: first == nil ? 0 : 2, length: 0)
         guard selector == #selector(insertBacktab) || (selector == #selector(moveUp) && atStart) else { return false }
         makeFirstResponder(titleField)
         return true
@@ -447,6 +447,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         value.frame = settledFrame
         value.title = titleField.currentEditor()?.string ?? titleField.stringValue
         value.text = editor.string
+        value.format = editor.format
         value.cursor = editor.selectedRange().location
         value.scroll = scroll.contentView.bounds.minY
         return value
@@ -530,6 +531,9 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         case "n": (NSApp.delegate as? App)?.newNote()
         case "m": toggleCollapsed()
         case "k": showList()
+        case "/": openCheatSheet?()
+        case "b" where firstResponder === editor: editor.toggleStrong()
+        case "\r" where firstResponder === editor: editor.toggleChecked()
         case "\u{7f}" where !(firstResponder is NSTextView):
             if !event.isARepeat { deleteOnRelease(of: event.keyCode) }
         default: return super.performKeyEquivalent(with: event)

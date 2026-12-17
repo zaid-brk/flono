@@ -10,6 +10,7 @@ final class App: NSObject, NSApplicationDelegate {
     weak var lastFocused: Panel?
     let list = NotesList()
     let toast = Toast()
+    let cheatSheet = CheatSheet()
     var confirm: (String) -> Bool = { question in
         let alert = NSAlert()
         alert.messageText = question
@@ -132,6 +133,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     @objc func toggle() {
         list.orderOut(nil)
+        cheatSheet.dismiss()
         if panels.contains(where: { $0.isVisible }) {
             guard panels.allSatisfy({ $0.flush() }) else { return }
             // NSApp.orderedWindows leaves out panels.
@@ -240,6 +242,7 @@ final class App: NSObject, NSApplicationDelegate {
         panel.didFile = { [weak self] in self?.list.orderOut(nil) }
         panel.knownTags = { [weak self] in (try? self?.savedNotes().flatMap(\.tags)) ?? [] }
         panel.openList = { [weak self] in self?.showList() }
+        panel.openCheatSheet = { [weak self] in self?.toggleCheatSheet() }
         panel.report = { [weak self] in self?.show($0) }
         panel.didClose = { [weak self, weak panel] in
             self?.previous = panel?.fullFrame
@@ -303,6 +306,21 @@ final class App: NSObject, NSApplicationDelegate {
         }
         list.show(notes, kind, at: layout.fit(CGRect(x: around.midX - size.width / 2, y: top - size.height,
                                                width: size.width, height: size.height)))
+    }
+
+    /// Opens beside the note in use, on whichever side has room.
+    @objc func toggleCheatSheet() {
+        if cheatSheet.isVisible { return cheatSheet.dismiss() }
+        let layout = placement, size = cheatSheet.frame.size, screen = layout.fallback
+        var frame = CGRect(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2,
+                           width: size.width, height: size.height)
+        if let note = panels.first(where: { $0.isKeyWindow }) ?? lastFocused, note.isVisible {
+            let right = note.settledFrame.maxX + 12
+            frame.origin = CGPoint(x: right + size.width <= screen.maxX ? right : note.settledFrame.minX - 12 - size.width,
+                                   y: note.settledFrame.maxY - size.height)
+        }
+        tint(cheatSheet, background)
+        cheatSheet.show(shortcut.binding, at: layout.fit(frame))
     }
 
     /// Small windows need a denser background than notes do to stay readable over text.
@@ -437,6 +455,7 @@ extension App: NSMenuDelegate {
         _ = item("Archived", #selector(showArchived))
         _ = item("Recently Deleted", #selector(showDeleted))
         menu.addItem(.separator())
+        item("Cheat Sheet", #selector(toggleCheatSheet), key: "/").state = cheatSheet.isVisible ? .on : .off
         menu.addItem(withTitle: "Quit Flono", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
     }
 
