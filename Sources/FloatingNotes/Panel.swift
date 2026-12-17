@@ -147,6 +147,7 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
         closeButton.autoresizingMask = [.minYMargin]
         surface.addSubview(closeButton)
         surface.hover = { [weak self] in self?.closeButton.revealed = $0 }
+        surface.contextMenu = { [weak self] in self?.colorMenu() }
 
         ribbon.frame = CGRect(x: bounds.width - 28 - Ribbon.size.width, y: bounds.height - Ribbon.size.height,
                               width: Ribbon.size.width, height: Ribbon.size.height)
@@ -189,10 +190,45 @@ final class Panel: NSPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDel
             : CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
     }
 
+    private var defaultTint = Tint.pine
+
     func apply(_ tint: Tint, opacity: Double) {
+        defaultTint = tint
         let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        backdrop.color = tint.color
+        backdrop.color = (note.tint ?? tint).color
         backdrop.opacity = opaque ? 1 : opacity
+    }
+
+    /// Shown on right-click.
+    private func colorMenu() -> NSMenu {
+        let menu = NSMenu(title: "Note Color")
+        for tint in Tint.allCases {
+            let item = menu.addItem(withTitle: tint.rawValue, action: #selector(chooseColor), keyEquivalent: "")
+            item.representedObject = tint
+            item.image = tint.swatch
+            item.state = note.tint == tint ? .on : .off
+            item.target = self
+        }
+        menu.addItem(.separator())
+        let item = menu.addItem(withTitle: "Use Default", action: #selector(chooseColor), keyEquivalent: "")
+        item.state = note.tint == nil ? .on : .off
+        item.target = self
+        return menu
+    }
+
+    @objc func chooseColor(_ sender: NSMenuItem) {
+        note.tint = sender.representedObject as? Tint
+        backdrop.color = (note.tint ?? defaultTint).color
+        changed()
+    }
+
+    // Over the text, keep the usual Copy, Paste and spelling items.
+    func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+        let item = NSMenuItem(title: "Note Color", action: nil, keyEquivalent: "")
+        item.submenu = colorMenu()
+        menu.insertItem(item, at: 0)
+        menu.insertItem(.separator(), at: 1)
+        return menu
     }
 
     private func paintAccent() {

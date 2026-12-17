@@ -237,12 +237,7 @@ extension App: NSMenuDelegate {
             let entry = colors.addItem(withTitle: choice.rawValue, action: #selector(chooseTint), keyEquivalent: "")
             entry.target = self
             entry.state = background == choice ? .on : .off
-            let swatch = NSImage(size: NSSize(width: 14, height: 14))
-            swatch.lockFocus()
-            choice.dark.setFill()
-            NSBezierPath(ovalIn: NSRect(x: 1, y: 1, width: 12, height: 12)).fill()
-            swatch.unlockFocus()
-            entry.image = swatch
+            entry.image = choice.swatch
         }
         menu.addItem(withTitle: "Background Tint", action: nil, keyEquivalent: "").submenu = colors
         let slider = NSSlider(value: opacity, minValue: 0.15, maxValue: 1, target: self, action: #selector(changeOpacity))

@@ -10,6 +10,8 @@ struct Note: Codable, Equatable {
     var modified = Date()
     var title = ""
     var accent = Accent.lime
+    /// This note's own background color. Without one it follows the menu bar choice.
+    var tint: Tint?
     var scroll = 0.0
     var collapsed = false
     /// The size to return to when a collapsed note expands.
@@ -39,6 +41,7 @@ extension Note {
         modified = try box.decode(Date.self, forKey: .modified)
         title = try box.decodeIfPresent(String.self, forKey: .title) ?? ""
         accent = try box.decodeIfPresent(Accent.self, forKey: .accent) ?? .lime
+        tint = try box.decodeIfPresent(Tint.self, forKey: .tint)
         scroll = try box.decodeIfPresent(Double.self, forKey: .scroll) ?? 0
         collapsed = try box.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
         fullSize = try box.decodeIfPresent(CGSize.self, forKey: .fullSize)

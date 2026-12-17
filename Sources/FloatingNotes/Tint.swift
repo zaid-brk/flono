@@ -10,7 +10,7 @@ extension NSColor {
     }
 }
 
-enum Tint: String, CaseIterable {
+enum Tint: String, CaseIterable, Codable {
     case pine = "Pine"
     case purple = "Purple"
     case midnight = "Midnight"
@@ -18,8 +18,7 @@ enum Tint: String, CaseIterable {
 
     static let defaultOpacity = 0.45
 
-    /// The dark shade, also used for menu swatches because the light shades look alike at that size.
-    var dark: NSColor {
+    private var dark: NSColor {
         switch self {
         case .pine: .srgb((0.055, 0.16, 0.13))
         case .purple: .srgb((0.23, 0.11, 0.33))
@@ -36,6 +35,21 @@ enum Tint: String, CaseIterable {
         case .graphite: .srgb((0.95, 0.95, 0.95))
         }
         return .adaptive(light: light, dark: dark)
+    }
+
+    /// Brighter than the real surface. The true shades are hard to tell apart in a menu.
+    var swatch: NSImage {
+        let color: NSColor = switch self {
+        case .pine: .srgb((0.20, 0.55, 0.43))
+        case .purple: .srgb((0.56, 0.34, 0.78))
+        case .midnight: .srgb((0.24, 0.44, 0.82))
+        case .graphite: .srgb((0.52, 0.52, 0.55))
+        }
+        return NSImage(size: NSSize(width: 14, height: 14), flipped: false) { _ in
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 1, y: 1, width: 12, height: 12)).fill()
+            return true
+        }
     }
 }
 

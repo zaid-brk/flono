@@ -85,6 +85,23 @@ final class DraftTests: XCTestCase {
         XCTAssertFalse(note.collapsed)
     }
 
+    @MainActor func testNoteColorIsItsOwnAndSurvivesRestart() throws {
+        let app = try launch(url)
+        let panel = try XCTUnwrap(app.panels.first)
+        defer { panel.orderOut(nil) }
+        panel.editor.string = "Purple"
+        let item = NSMenuItem()
+        item.representedObject = Tint.purple
+        panel.chooseColor(item)
+        XCTAssertTrue(panel.flush())
+        XCTAssertEqual(try app.store.load().first?.tint, .purple)
+        app.newNote()
+        XCTAssertNil(app.panels.last?.note.tint)
+        app.panels.last?.orderOut(nil)
+        panel.chooseColor(NSMenuItem())
+        XCTAssertNil(panel.note.tint)
+    }
+
     @MainActor func testTitleAloneIsWorthKeeping() throws {
         let app = try launch(url)
         let panel = try XCTUnwrap(app.panels.first)

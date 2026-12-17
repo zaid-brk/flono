@@ -15,6 +15,10 @@ final class Backdrop: NSView {
 /// The blurred window surface. Reports when the pointer enters or leaves.
 final class Surface: NSVisualEffectView {
     var hover: ((Bool) -> Void)?
+    var contextMenu: (() -> NSMenu?)?
+
+    // Right-clicks on the header, title, strip and bookmark bubble up to here.
+    override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
