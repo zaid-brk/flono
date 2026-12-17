@@ -51,8 +51,143 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         textColor = .labelColor
         defaultParagraphStyle = Self.paragraph()
         typingAttributes[.paragraphStyle] = Self.paragraph()
+        ink.frame = bounds
+        ink.autoresizingMask = [.width, .height]
+        addSubview(ink)
+        ink.added = { [weak self] stroke in
+            guard let self else { return }
+            setInk(ink.strokes + [stroke])
+        }
+        ink.erased = { [weak self] index in
+            guard let self else { return }
+            var strokes = ink.strokes
+            strokes.remove(at: index)
+            setInk(strokes)
+        }
     }
     required init?(coder: NSCoder) { fatalError("Not used") }
+
+    // MARK: Images and drawing
+
+    let ink = Ink()
+    /// Hands over image bytes being pasted or dropped, and where they go on the page.
+    var receiveImage: ((Data, CGPoint) -> Void)?
+
+    var pictures: [Picture] { subviews.compactMap { $0 as? Picture } }
+    var placed: [Placed] { pictures.map { Placed(id: $0.id, frame: $0.frame) } }
+
+    // The text view lists only its text to VoiceOver. The pictures on it are reachable too.
+    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []) + pictures }
+
+    /// Tells the note something changed, as typing does.
+    private func changedCanvas() {
+        setFrameSize(frame.size)
+        delegate?.textDidChange?(Notification(name: NSText.didChangeNotification, object: self))
+    }
+
+    // The page grows to hold everything on it.
+    override func setFrameSize(_ size: NSSize) {
+        let bottom = pictures.map(\.frame.maxY).max() ?? 0
+        let lines = ink.strokes.flatMap(\.points).map(\.y).max() ?? 0
+        super.setFrameSize(CGSize(width: size.width, height: max(size.height, bottom + 24, lines + 24)))
+        // The scroll view placed the page for the shorter height the text asked for, which can leave it
+        // scrolled above its top.
+        if let clip = superview as? NSClipView, clip.bounds.minY < 0 {
+            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: 0))
+            enclosingScrollView?.reflectScrolledClipView(clip)
+        }
+    }
+
+    /// Quietly when opening a note, which is not an edit and cannot be undone.
+    func place(_ id: UUID, _ image: NSImage, _ frame: CGRect, quietly: Bool = false) {
+        let picture = Picture(id, image)
+        picture.frame = frame
+        picture.changed = { [weak self, weak picture] old, _ in
+            guard let self, let picture else { return }
+            self.undoManager?.registerUndo(withTarget: self) { $0.move(picture, to: old) }
+            self.changedCanvas()
+        }
+        picture.remove = { [weak self, weak picture] in if let picture { self?.take(picture) } }
+        addSubview(picture, positioned: .below, relativeTo: ink)
+        if quietly { return setFrameSize(self.frame.size) }
+        undoManager?.registerUndo(withTarget: self) { [weak picture] in if let picture { $0.take(picture) } }
+        changedCanvas()
+    }
+
+    private func move(_ picture: Picture, to frame: CGRect) {
+        let old = picture.frame
+        picture.frame = frame
+        undoManager?.registerUndo(withTarget: self) { $0.move(picture, to: old) }
+        changedCanvas()
+    }
+
+    private func take(_ picture: Picture) {
+        picture.removeFromSuperview()
+        window?.makeFirstResponder(self)
+        // The same view comes back, so older undo steps that move it still apply.
+        undoManager?.registerUndo(withTarget: self) { $0.restore(picture) }
+        changedCanvas()
+    }
+
+    private func restore(_ picture: Picture) {
+        addSubview(picture, positioned: .below, relativeTo: ink)
+        undoManager?.registerUndo(withTarget: self) { $0.take(picture) }
+        changedCanvas()
+    }
+
+    func setInk(_ strokes: [Stroke]) {
+        let old = ink.strokes
+        ink.strokes = strokes
+        undoManager?.registerUndo(withTarget: self) { $0.setInk(old) }
+        changedCanvas()
+    }
+
+    /// Image bytes on a pasteboard, unless it also holds text, as a copied table does.
+    static func imageBytes(on board: NSPasteboard) -> Data? {
+        if let file = (board.readObjects(forClasses: [NSURL.self], options: [
+            .urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: ["public.image"]]) as? [URL])?.first {
+            return try? Data(contentsOf: file)
+        }
+        guard board.string(forType: .string) == nil else { return nil }
+        if let png = board.data(forType: .png) { return png }
+        return board.data(forType: .tiff).flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
+    }
+
+    /// Tests use their own, so they never touch the clipboard.
+    var clipboard = NSPasteboard.general
+
+    override func paste(_ sender: Any?) {
+        guard let bytes = Self.imageBytes(on: clipboard) else {
+            guard clipboard != .general else { return super.paste(sender) }
+            return insertText(clipboard.string(forType: .string) ?? "", replacementRange: selectedRange())
+        }
+        // Just below the line with the cursor.
+        var line = firstRect(forCharacterRange: selectedRange(), actualRange: nil)
+        line = window.map { convert($0.convertFromScreen(line), from: nil) } ?? .zero
+        receiveImage?(bytes, CGPoint(x: textContainerOrigin.x, y: max(0, line.maxY + 4)))
+    }
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        super.acceptableDragTypes + [.fileURL, .png, .tiff]
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Self.imageBytes(on: sender.draggingPasteboard) == nil ? super.draggingEntered(sender) : .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Self.imageBytes(on: sender.draggingPasteboard) == nil ? super.draggingUpdated(sender) : .copy
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        Self.imageBytes(on: sender.draggingPasteboard) != nil || super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let bytes = Self.imageBytes(on: sender.draggingPasteboard) else { return super.performDragOperation(sender) }
+        receiveImage?(bytes, convert(sender.draggingLocation, from: nil))
+        return true
+    }
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
     override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
