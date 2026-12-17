@@ -202,6 +202,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         editor.frame.size.width = scroll.contentSize.width
         editor.minSize = CGSize(width: 0, height: scroll.contentSize.height)
         editor.sizeToFit()
+        editor.setFrameOrigin(.zero)
         // While collapsed the page keeps its size, so the text never reflows and the scroll position holds.
         page.autoresizingMask = note.collapsed ? [.minXMargin, .minYMargin] : [.width, .height]
     }
