@@ -14,6 +14,9 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     let ribbon = Ribbon()
     let closeButton = QuietButton()
     let listButton = QuietButton()
+    /// The next reminder of this note. Click it to change that one.
+    let bell = TabButton()
+    private let stripDue = NSTextField(labelWithString: "")
 
     private(set) var note: Note
     private let store: Store
@@ -48,6 +51,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     var openCheatSheet: (() -> Void)?
     var didDelete: ((Note) -> Void)?
     var restore: ((Note) -> Void)?
+    /// Asks for the time of a reminder, for the note or for one of its items.
+    var askForReminder: ((UUID?) -> Void)?
     var report: ((Error) -> Void)?
     /// Keeps an expanding note on screen.
     var fit: (CGRect) -> CGRect = { $0 }
@@ -77,6 +82,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         editor.layoutManager?.ensureLayout(for: editor.textContainer!)
         scroll.contentView.scroll(to: CGPoint(x: 0, y: note.scroll))
         scroll.reflectScrolledClipView(scroll.contentView)
+        showReminders()
     }
 
     // MARK: Views
@@ -154,6 +160,16 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
             button.frame = CGRect(x: x, y: bounds.height - 36, width: 24, height: 24)
             surface.addSubview(button)
         }
+        stripDue.font = .systemFont(ofSize: 12)
+        stripDue.textColor = .secondaryLabelColor
+        stripDue.autoresizingMask = [.minXMargin, .minYMargin]
+        surface.addSubview(stripDue)
+        bell.style("", self, #selector(bellPressed))
+        bell.image = NSImage(systemSymbolName: "bell.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
+        bell.imagePosition = .imageLeading
+        bell.autoresizingMask = [.maxXMargin, .minYMargin]
+        surface.addSubview(bell)
         closeButton.autoresizingMask = [.minYMargin]
         listButton.autoresizingMask = [.minXMargin, .minYMargin]
         listButton.toolTip = "All Notes (\u{2318}K)"
@@ -186,7 +202,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
         listButton.nextKeyView = ribbon
         ribbon.nextKeyView = closeButton
-        closeButton.nextKeyView = titleField
+        closeButton.nextKeyView = bell
+        bell.nextKeyView = titleField
         titleField.nextKeyView = editor
     }
 
@@ -215,9 +232,12 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         header.collapsed = on
         page.isHidden = on
         stripLabel.isHidden = !on
+        stripDue.isHidden = !on
+        bell.isHidden = on || bell.title.isEmpty
         stripLabel.stringValue = current.heading
         page.alphaValue = on ? 0 : 1
         stripLabel.alphaValue = on ? 1 : 0
+        stripDue.alphaValue = on ? 1 : 0
         closeButton.isHidden = on
         listButton.isHidden = on
         minSize = on ? CGSize(width: 140, height: Self.strip.height) : CGSize(width: 250, height: 170)
@@ -268,13 +288,66 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         menu.items.first { $0.submenu?.items.contains { $0.action == #selector(NSFontManager.orderFrontFontPanel) } == true }
             .map(menu.removeItem)
         menu.addItem(.separator())
-        filingItems().forEach(menu.addItem)
+        filingItems(on: editor.openItem(at: charIndex)).forEach(menu.addItem)
         menu.addItem(deleteItem())
         return menu
     }
 
-    /// Pin, Tags and Archive, for the right-click menus and the menu bar.
-    func filingItems() -> [NSMenuItem] {
+    // MARK: Reminders
+
+    /// On a checklist item the menu offers a reminder for that item, and elsewhere one for the note.
+    private func reminderItem(_ target: UUID?) -> NSMenuItem {
+        let due = current.due.first { $0.item == target }
+        let label = due.map { "Reminder: " + $0.date.menuLabel } ?? (target == nil ? "Remind Me" : "Remind Me About This Item")
+        // A blank note is not kept, so there is nothing to come back to.
+        let item = NSMenuItem(title: label + "\u{2026}", action: current.isBlank ? nil : #selector(remindMe), keyEquivalent: "r")
+        item.keyEquivalentModifierMask = [.command, .shift]
+        item.representedObject = target
+        item.target = self
+        return item
+    }
+
+    @objc func remindMe(_ sender: NSMenuItem) { askForReminder?(sender.representedObject as? UUID) }
+    @objc private func bellPressed() { askForReminder?(note.due.first?.item) }
+
+    /// Sets, moves or clears the reminder of the note or of one item. As with a pin, a draft is saved too.
+    func setReminder(_ date: Date?, for item: UUID?) {
+        file { note in
+            let rest = (note.reminders ?? []).filter { $0.item != item } + (date.map { [Reminder(item: item, due: $0)] } ?? [])
+            note.reminders = rest.isEmpty ? nil : rest
+        }
+        showReminders()
+    }
+
+    /// Bells on the items, and the next reminder at the top of the note.
+    func showReminders() {
+        let due = note.due, next = due.first
+        editor.reminded = Set(due.compactMap(\.item))
+        let late = next.map { $0.date <= .now } ?? false
+        bell.title = next.map { (late ? " Overdue, " : " ") + $0.date.menuLabel } ?? ""
+        bell.contentTintColor = late ? .labelColor : .secondaryLabelColor
+        bell.toolTip = next?.words
+        bell.setAccessibilityLabel(next.map { "Reminder, \($0.words)," + bell.title })
+        bell.sizeToFit()
+        let top = surface.bounds.height
+        bell.frame = CGRect(x: 44, y: top - 36, width: max(0, min(bell.frame.width, listButton.frame.minX - 48)), height: 24)
+        bell.isHidden = note.collapsed || next == nil
+        stripDue.stringValue = next?.date.shortLabel() ?? ""
+        stripDue.sizeToFit()
+        let end = ribbon.frame.minX - 10
+        stripDue.setFrameOrigin(CGPoint(x: end - stripDue.frame.width, y: top - 29))
+        stripLabel.frame.size.width = (next == nil ? end : stripDue.frame.minX - 8) - stripLabel.frame.minX
+    }
+
+    /// Opens at an item and points it out, if it is still there.
+    func jump(toItem item: UUID) {
+        if let words = editor.words(of: item) { jump(to: words) }
+    }
+
+    // MARK: Filing
+
+    /// Pin, Tags, Remind Me and Archive, for the right-click menus and the menu bar.
+    func filingItems(on target: UUID? = nil) -> [NSMenuItem] {
         func item(_ label: String, _ action: Selector) -> NSMenuItem {
             let item = NSMenuItem(title: label, action: action, keyEquivalent: "")
             item.target = self
@@ -294,7 +367,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         let history = NSMenuItem(title: "Earlier Versions", action: nil, keyEquivalent: "")
         history.submenu = NSMenu()
         history.submenu?.delegate = self
-        return [item(note.pinned ? "Unpin Note" : "Pin Note", #selector(togglePinned)), tags,
+        return [item(note.pinned ? "Unpin Note" : "Pin Note", #selector(togglePinned)), tags, reminderItem(target),
                 item(note.archived ? "Unarchive Note" : "Archive Note", #selector(toggleArchived)), history]
     }
 
@@ -303,14 +376,9 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         menu.removeAllItems()
         let shown = current
         for version in (try? store.versions(of: note.id)) ?? [] where !version.reads(like: shown) {
-            let item = menu.addItem(withTitle: version.modified.menuLabel, action: #selector(chooseVersion), keyEquivalent: "")
-            let words = NSMutableAttributedString(string: item.title, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+            let item = menu.addItem(withTitle: "", action: #selector(chooseVersion), keyEquivalent: "")
             // The line that differs tells versions apart better than the title they share.
-            if let line = version.line(changedFrom: shown) {
-                words.append(NSAttributedString(string: "  " + line.prefix(40) + (line.count > 40 ? "\u{2026}" : ""), attributes: [
-                    .font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.secondaryLabelColor]))
-            }
-            item.attributedTitle = words
+            item.setLabel(version.modified, version.line(changedFrom: shown))
             item.representedObject = version
             item.target = self
         }
@@ -434,6 +502,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         page.autoresizingMask = [.minXMargin, .minYMargin]
         page.isHidden = false
         stripLabel.isHidden = false
+        stripDue.isHidden = false
+        bell.isHidden = true
         makeFirstResponder(nil)
         header.collapsed = collapsing
         makeFirstResponder(collapsing ? header : editor)
@@ -446,6 +516,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
             animator().setFrame(target, display: true)
             page.animator().alphaValue = collapsing ? 0 : 1
             stripLabel.animator().alphaValue = collapsing ? 1 : 0
+            stripDue.animator().alphaValue = collapsing ? 1 : 0
         }, completionHandler: { [weak self] in
             if self?.destination == target { self?.finishResize() }
         })
@@ -540,6 +611,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.snapshot()
+                self.showReminders()
                 self.store.enqueue(self.note) { [weak self] error in self?.report?(error) }
             }
         }
@@ -631,6 +703,11 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         if performEdit(event) { return true }
         if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "d", !note.collapsed {
             toggleDrawing()
+            return true
+        }
+        if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "r" {
+            let item = reminderItem(firstResponder === editor ? editor.openItem(at: editor.selectedRange().location) : nil)
+            if item.action == nil { NSSound.beep() } else { remindMe(item) }
             return true
         }
         if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "g" {

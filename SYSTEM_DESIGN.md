@@ -69,6 +69,8 @@ The index covers the title and text of saved notes, archived ones included, and 
 
 Each reminder belongs to a note and optionally a stable checklist item. Store local date and time, time zone, recurrence rule, next occurrence and notification ID. Use a manual picker for one-time, daily, weekly, monthly and custom reminders. Ask for permission on first use. Show overdue and upcoming items even when permission is denied. Clicking a notification opens the exact note and focuses its item after any required authentication.
 
+One-time reminders are stored in the note as a moment in time and an optional item ID, so they keep that moment when the time zone changes. A reminder counts while its note is saved and not deleted and its item is unchecked. That is worked out from the note each time, so unchecking an item, undo and restoring a note bring its reminder back. After every change, at launch, after sleep and once an hour, the app compares the alerts macOS holds with the reminders that count, then adds and cancels the difference. macOS delivers alerts by itself, also when the app is not running. An alert is named after its note, item and time, which prevents duplicates and tells a click where to go. Overdue reminders stay in the menu until the item is checked or the reminder is cleared. A reminder that fell due while notifications were off is not alerted later.
+
 Checking a recurring item completes only that occurrence. Cancel its outstanding alert and retain the next occurrence. Reset the checkbox at the next scheduled time, including after sleep or relaunch. Reconcile after edits, deletion, time changes and wake. Test daylight saving changes, missed occurrences and month-end dates. Avoid duplicate alerts.
 
 ## Privacy and recovery

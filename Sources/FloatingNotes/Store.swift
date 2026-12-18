@@ -27,6 +27,8 @@ struct Note: Codable, Equatable {
     var format: Format?
     var images = [Placed]()
     var ink = [Stroke]()
+    /// One for the note at most, and one for each checklist item. Most notes have none.
+    var reminders: [Reminder]?
 
     /// Reads typed tags. A comma or # starts another one, and a space inside a tag becomes a hyphen.
     static func tags(in words: String) -> [String] {
@@ -83,6 +85,7 @@ extension Note {
         format = try box.decodeIfPresent(Format.self, forKey: .format)
         images = try box.decodeIfPresent([Placed].self, forKey: .images) ?? []
         ink = try box.decodeIfPresent([Stroke].self, forKey: .ink) ?? []
+        reminders = try box.decodeIfPresent([Reminder].self, forKey: .reminders)
     }
 }
 
@@ -143,6 +146,9 @@ final class Store {
     /// Only the store queue uses this after launch.
     private var hasIndex = false
 
+    /// Called on the store queue after any change to the notes.
+    var didWrite: (() -> Void)?
+
     /// The index is written together with each note, so a damaged one would keep notes from being saved.
     /// It only repeats what the notes hold: drop it, try again, and let the next launch build a new one.
     private func saving(_ work: () throws -> Void) throws {
@@ -161,6 +167,7 @@ final class Store {
             try? execute("DROP TABLE IF EXISTS words")
             try work()
         }
+        didWrite?()
     }
 
     private func indexQuery(_ sql: String, _ text: String, row: @escaping (String) -> Void) throws {
@@ -305,6 +312,13 @@ final class Store {
     func load() throws -> [Note] {
         try queue.sync {
             try notes("SELECT document FROM notes").sorted { $0.modified > $1.modified }
+        }
+    }
+
+    /// Every reminder that counts. Only notes with one are decoded, as this runs after each change.
+    func due() throws -> [Due] {
+        try queue.sync {
+            try notes("SELECT document FROM notes WHERE instr(document, CAST('\"reminders\":' AS BLOB)) > 0").flatMap(\.due)
         }
     }
 

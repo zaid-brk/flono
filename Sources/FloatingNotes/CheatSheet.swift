@@ -38,6 +38,7 @@ final class CheatSheet: FloatingPanel {
             ("\u{2318}S", "Save and close"),
             ("\u{2318}W", "Close"),
             ("\u{2318}M or double-click the top", "Collapse or expand"),
+            ("\u{21E7}\u{2318}R", "Remind me, or about this item"),
             ("\u{2318}Delete, outside the text", "Delete note"),
             ("Click the bookmark", "Bookmark color"),
         ]),

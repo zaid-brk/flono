@@ -5,12 +5,17 @@ import ServiceManagement
 final class App: NSObject, NSApplicationDelegate {
     let shortcut = Shortcut()
     var status: NSStatusItem!
-    var store: Store!
+    var store: Store! {
+        didSet { store?.didWrite = { [weak self] in DispatchQueue.main.async { self?.remindersChanged() } } }
+    }
     var panels = [Panel]()
     weak var lastFocused: Panel?
     let list = NotesList()
     let toast = Toast()
     let cheatSheet = CheatSheet()
+    let picker = ReminderPicker()
+    /// Nothing without a bundle, as in tests, and nothing in test runs that share the real app's alerts.
+    private var alerts: Alerts?
     var confirm: (String) -> Bool = { question in
         let alert = NSAlert()
         alert.messageText = question
@@ -87,6 +92,18 @@ final class App: NSObject, NSApplicationDelegate {
             }
             #endif
             guard try claim(root) else { return NSApp.terminate(nil) }
+            // A test copy with the real app's identity would cancel the real reminders.
+            if !CommandLine.arguments.contains("--smoke-test"),
+               !testing || Bundle.main.object(forInfoDictionaryKey: "FlonoQA") != nil {
+                alerts = Alerts()
+                alerts?.open = { [weak self] in self?.openReminder($0, item: $1) }
+            }
+            for (center, name) in [(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
+                                   (.default, .NSSystemClockDidChange), (.default, .NSSystemTimeZoneDidChange)] {
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.matchReminders() }
+                }
+            }
             // Reduce Transparency can be switched while notes are open.
             NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
@@ -96,8 +113,9 @@ final class App: NSObject, NSApplicationDelegate {
             try? store.dropUnusedImages()
             store.clearUnfinished()
             backUp()
+            matchReminders()
             backupTimer = .scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.backUp() }
+                MainActor.assumeIsolated { self?.backUp(); self?.matchReminders() }
             }
             backupTimer?.tolerance = 600
             status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -267,6 +285,7 @@ final class App: NSObject, NSApplicationDelegate {
                 self.open(note)
             } catch { self.show(error) }
         }
+        panel.askForReminder = { [weak self, weak panel] in if let panel { self?.askForReminder(panel, $0) } }
         panel.didFile = { [weak self] in self?.list.orderOut(nil) }
         panel.knownTags = { [weak self] in (try? self?.savedNotes().flatMap(\.tags)) ?? [] }
         panel.openList = { [weak self] in self?.showList() }
@@ -405,6 +424,95 @@ final class App: NSObject, NSApplicationDelegate {
         showDeleted()
     }
 
+    // MARK: Reminders
+
+    private var matching: Timer?
+    private var nextDue: Timer?
+
+    /// Typing writes several times a second, and once a second is enough here.
+    private func remindersChanged() {
+        guard matching?.isValid != true else { return }
+        matching = .scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.matchReminders() }
+        }
+    }
+
+    /// Brings the alerts and the open notes in step with what is stored. If the notes cannot be read, the
+    /// alerts stay as they are.
+    private func matchReminders() {
+        guard let store else { return }
+        DispatchQueue.global(qos: .utility).async {
+            guard let due = try? store.due() else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.store === store else { return }
+                self.alerts?.match(due)
+                self.panels.forEach { $0.showReminders() }
+                self.nextDue?.invalidate()
+                guard let next = due.map(\.date).filter({ $0 > .now }).min() else { return }
+                // An open note says Overdue as soon as it is.
+                let timer = Timer(fire: next.addingTimeInterval(0.5), interval: 0, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.matchReminders() }
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                self.nextDue = timer
+            }
+        }
+    }
+
+    private func askForReminder(_ panel: Panel, _ item: UUID?) {
+        let note = panel.current, size = ReminderPicker.size, over = panel.settledFrame
+        let words = item.flatMap { panel.editor.words(of: $0) }
+            .map { (panel.editor.string as NSString).substring(with: $0) } ?? ""
+        tint(picker, note.tint ?? background)
+        picker.choose = { [weak panel] date in
+            panel?.setReminder(date, for: item)
+            panel?.makeKeyAndOrderFront(nil)
+        }
+        picker.cancel = { [weak panel] in panel?.makeKeyAndOrderFront(nil) }
+        picker.show(words.isEmpty ? note.heading : words, note.due.first { $0.item == item }?.date,
+                    at: placement.fit(CGRect(x: over.midX - size.width / 2, y: over.maxY - 44 - size.height,
+                                             width: size.width, height: size.height)))
+    }
+
+    /// Opens the note a reminder is about, at its item.
+    func openReminder(_ id: UUID, item: UUID?) {
+        guard NSApp.modalWindow == nil else { return }
+        do {
+            guard let note = try store.load().first(where: { $0.id == id && $0.deleted == nil }) else { return }
+            bringUp(note)
+            if let item { panels.first { $0.note.id == id }?.jump(toItem: item) }
+        } catch { show(error) }
+    }
+
+    private func remindersMenu(_ due: [Due]) -> NSMenu {
+        let menu = NSMenu(), now = Date.now
+        if alerts?.blocked == true {
+            menu.addItem(withTitle: "Notifications Are Off\u{2026}", action: #selector(openNotificationSettings), keyEquivalent: "")
+                .target = self
+        }
+        for (name, part) in [("Overdue", due.filter { $0.date <= now }), ("Upcoming", due.filter { $0.date > now })]
+        where !part.isEmpty {
+            menu.addItem(.sectionHeader(title: name))
+            for reminder in part.sorted(by: { $0.date < $1.date }) {
+                let item = menu.addItem(withTitle: "", action: #selector(chooseReminder), keyEquivalent: "")
+                item.setLabel(reminder.date, reminder.words)
+                item.representedObject = reminder
+                item.target = self
+            }
+        }
+        if due.isEmpty { menu.addItem(withTitle: "None Yet", action: nil, keyEquivalent: "") }
+        return menu
+    }
+
+    @objc func chooseReminder(_ sender: NSMenuItem) {
+        if let due = sender.representedObject as? Due { openReminder(due.note, item: due.item) }
+    }
+
+    @objc private func openNotificationSettings() {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")!)
+    }
+
     // MARK: Backups
 
     /// Checking a copy reads every image, so it stays off the main thread. Failing must not get in the way
@@ -539,9 +647,14 @@ extension App: NSMenuDelegate {
         }
         menu.addItem(.separator())
         do {
-            for note in try savedNotes().filter({ !$0.archived }).prefix(5) {
+            let notes = try savedNotes()
+            for note in notes.filter({ !$0.archived }).prefix(5) {
                 item(String(note.heading.prefix(40)), #selector(reopen)).representedObject = note
             }
+            let due = notes.flatMap(\.due), reminders = menu.addItem(withTitle: "Reminders", action: nil, keyEquivalent: "")
+            reminders.submenu = remindersMenu(due)
+            let late = due.filter { $0.date <= .now }.count
+            if late > 0 { reminders.badge = NSMenuItemBadge(count: late) }
         } catch {
             // An alert would stand in front of Restore Backup, which is just below.
             menu.addItem(withTitle: "Notes Could Not Be Read", action: nil, keyEquivalent: "")
