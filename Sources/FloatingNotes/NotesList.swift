@@ -22,6 +22,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     enum Kind { case saved, archived, deleted }
     private static let top: CGFloat = 50
     private static let row: CGFloat = 34
+    /// With a line of the note under its title, while searching.
+    private static let tallRow: CGFloat = 50
     private static let bottom: CGFloat = 8
     private static let maxRows = 8
     private static let footer: CGFloat = 36
@@ -40,6 +42,10 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     private var all = [Note]()
     private(set) var shown = [Note]()
     private(set) var kind = Kind.saved
+    /// What to point out in the notes shown.
+    private(set) var words = [String]()
+    /// Deleted notes are not in the index, so that list looks through its own notes.
+    var search: ((String, [Note]) -> Found)?
     var trash: Bool { kind == .deleted }
     var choose: ((Note) -> Void)?
     var cancel: (() -> Void)?
@@ -156,7 +162,10 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     private func refresh() {
         let color = dots.first { $0.state == .on }?.accent
         let searching = !filter.stringValue.allSatisfy(\.isWhitespace)
-        shown = matching(all, filter.stringValue)
+        let found = trash ? nil : search?(filter.stringValue, all)
+        words = found?.words ?? []
+        table.rowHeight = words.isEmpty ? Self.row : Self.tallRow
+        shown = (found?.notes ?? matching(all, filter.stringValue))
             .filter { (color == nil || $0.accent == color) && (kind != .saved || searching || !$0.archived) }
         table.reloadData()
         emptyLabel.stringValue = if all.isEmpty {
@@ -172,7 +181,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         [restoreButton, eraseButton, emptyButton].forEach { $0.isHidden = !buttons }
         [restoreButton, eraseButton].forEach { $0.isEnabled = !shown.isEmpty }
         let below = Self.bottom + (buttons ? Self.footer : 0)
-        let rows = Self.row * CGFloat(min(max(shown.count, 1), Self.maxRows))
+        let rows = min(max(table.rowHeight * CGFloat(shown.count), Self.row), Self.row * CGFloat(Self.maxRows))
         let height = Self.top + (trash ? 0 : Self.dotRow) + rows + below
         setFrame(CGRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height), display: true)
         scroll.frame = CGRect(x: 0, y: below, width: frame.width, height: rows)
@@ -263,7 +272,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
 
     private func describe(_ note: Note) -> String {
         ([note.heading, note.accent.rawValue] + (note.pinned ? ["Pinned"] : []) + (note.archived ? ["Archived"] : [])
-            + note.tags.map { "tag " + $0 } + [detail(note)]).joined(separator: ", ")
+            + note.tags.map { "tag " + $0 } + [detail(note)]
+            + (words.isEmpty ? [] : [excerpt(of: note, words)].compactMap { $0 })).joined(separator: ", ")
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
@@ -272,20 +282,23 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         let note = shown[row]
-        let cell = NSTableCellView(frame: CGRect(x: 0, y: 0, width: frame.width, height: Self.row))
+        let line = self.words.isEmpty ? nil : excerpt(of: note, self.words), tall = tableView.rowHeight
+        let cell = NSTableCellView(frame: CGRect(x: 0, y: 0, width: frame.width, height: tall))
+        // The title and what sits beside it move up to make room for the line below.
+        let middle = line == nil ? tall / 2 : tall - 16
         let mark = NSImageView(image: note.accent.bookmark)
-        mark.frame = CGRect(x: 18, y: 9, width: 8, height: 16)
+        mark.frame = CGRect(x: 18, y: middle - 8, width: 8, height: 16)
         let date = NSTextField(labelWithString: detail(note))
         date.font = .systemFont(ofSize: 12)
         date.textColor = .secondaryLabelColor
         date.sizeToFit()
-        date.setFrameOrigin(CGPoint(x: cell.bounds.width - 18 - date.frame.width, y: (Self.row - date.frame.height) / 2))
+        date.setFrameOrigin(CGPoint(x: cell.bounds.width - 18 - date.frame.width, y: middle - date.frame.height / 2))
         var left = date.frame.minX, parts: [NSControl] = [mark, date]
         for (on, symbol) in [(note.archived, "archivebox"), (note.pinned, "pin.fill")] where on {
             let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!
                 .withSymbolConfiguration(.init(pointSize: 10, weight: .medium))!)
             icon.contentTintColor = .secondaryLabelColor
-            icon.frame = CGRect(x: left - 20, y: 0, width: 16, height: Self.row)
+            icon.frame = CGRect(x: left - 20, y: middle - 10, width: 16, height: 20)
             left = icon.frame.minX
             parts.append(icon)
         }
@@ -300,7 +313,19 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         let name = NSTextField(labelWithAttributedString: words)
         parts.append(name)
         let height = name.intrinsicContentSize.height
-        name.frame = CGRect(x: 36, y: (Self.row - height) / 2, width: left - 12 - 36, height: height)
+        name.frame = CGRect(x: 36, y: middle - height / 2, width: left - 12 - 36, height: height)
+        if let line {
+            let styled = NSMutableAttributedString(string: line, attributes: [
+                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: cut])
+            for range in matches(of: self.words, in: line) {
+                styled.addAttributes([.font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                                      .foregroundColor: NSColor.labelColor], range: range)
+            }
+            let passage = NSTextField(labelWithAttributedString: styled)
+            let height = passage.intrinsicContentSize.height
+            passage.frame = CGRect(x: 36, y: 16 - height / 2, width: cell.bounds.width - 18 - 36, height: height)
+            parts.append(passage)
+        }
         // The row reads as one phrase.
         for part in parts {
             part.cell?.setAccessibilityElement(false)
