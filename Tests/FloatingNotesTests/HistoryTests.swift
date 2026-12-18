@@ -1,0 +1,228 @@
+import AppKit
+import XCTest
+@testable import FloatingNotes
+
+/// Earlier versions and backups.
+final class HistoryTests: XCTestCase {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    private var url: URL { folder.appending(path: "notes.sqlite") }
+    private var store: Store!
+    private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    override func setUpWithError() throws { store = try Store(url: url) }
+
+    override func tearDown() {
+        store = nil
+        try? FileManager.default.removeItem(at: folder)
+        super.tearDown()
+    }
+
+    private func write(_ note: inout Note, _ text: String, after seconds: Double) throws {
+        note.text = text
+        note.modified = start.addingTimeInterval(seconds)
+        try store.flush(note)
+    }
+
+    private func texts(_ note: Note) throws -> [String] { try store.versions(of: note.id).map(\.text) }
+
+    func testVersionsStartAfterAPauseOrTenMinutes() throws {
+        var note = Note(text: "one", saved: true, modified: start)
+        try store.flush(note)
+        try write(&note, "one two", after: 70)
+        XCTAssertEqual(try texts(note), ["one"])
+        try write(&note, "one two three", after: 75)
+        XCTAssertEqual(try texts(note), ["one"])
+        for step in 1...12 { try write(&note, "typing \(step)", after: 75 + Double(step) * 50) }
+        XCTAssertEqual(try texts(note), ["typing 10", "one"])
+        // Recoloring is not an edit.
+        note.accent = .sky
+        note.modified = start.addingTimeInterval(9000)
+        try store.flush(note)
+        XCTAssertEqual(try texts(note).count, 2)
+    }
+
+    func testDraftsHaveNoVersionsAndErasingTakesThemAll() throws {
+        var draft = Note(text: "one", modified: start)
+        try store.flush(draft)
+        try write(&draft, "two", after: 500)
+        XCTAssertEqual(try texts(draft), [])
+        var note = Note(text: "zanzibarword", saved: true, modified: start)
+        try store.flush(note)
+        try write(&note, "two", after: 500)
+        XCTAssertEqual(try texts(note), ["zanzibarword"])
+        try store.erase([note])
+        XCTAssertEqual(try texts(note), [])
+        store = nil
+        XCTAssertNil(try Data(contentsOf: url).range(of: Data("zanzibarword".utf8)))
+    }
+
+    func testRestoringIsANewEditAndCanBeReversed() throws {
+        var note = Note(text: "old words", saved: true, modified: start, title: "T")
+        try store.flush(note)
+        note.pinned = true
+        try write(&note, "new words", after: 500)
+        let back = try XCTUnwrap(store.restore(XCTUnwrap(store.versions(of: note.id).first)))
+        XCTAssertEqual(back.text, "old words")
+        XCTAssertTrue(back.pinned)
+        XCTAssertGreaterThan(back.modified, note.modified)
+        XCTAssertEqual(try store.load(), [back])
+        XCTAssertEqual(try store.search([["old"]]), [note.id])
+        XCTAssertEqual(try texts(note), ["new words", "old words"])
+        // Going back and forth adds no copies.
+        _ = try store.restore(XCTUnwrap(store.versions(of: note.id).first))
+        XCTAssertEqual(try store.load().first?.text, "new words")
+        XCTAssertEqual(try texts(note).count, 2)
+    }
+
+    func testVersionsKeepTheirImagesAndExpireByWhenTheyWereKept() throws {
+        let image = UUID()
+        try store.saveImage(Data("picture".utf8), as: image)
+        var note = Note(text: "a", saved: true, modified: start)
+        note.images = [Placed(id: image, frame: CGRect(x: 0, y: 0, width: 10, height: 10))]
+        try store.flush(note)
+        note.images = []
+        try write(&note, "b", after: 500)
+        try store.dropUnusedImages()
+        XCTAssertNotNil(try store.image(image))
+        // The text is from long ago, but it was replaced just now.
+        try store.dropOldVersions()
+        XCTAssertEqual(try texts(note), ["a"])
+        store = nil
+        try sqlite("UPDATE versions SET kept = kept - 31 * 86400")
+        store = try Store(url: url)
+        try store.dropOldVersions()
+        try store.dropUnusedImages()
+        XCTAssertEqual(try texts(note), [])
+        XCTAssertNil(try store.image(image))
+    }
+
+    func testOneBackupADayFor30Days() throws {
+        let noon = Calendar.current.startOfDay(for: start).addingTimeInterval(43200)
+        try store.flush(Note(text: "kept", saved: true))
+        for day in 0..<40 {
+            let date = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: day, to: noon))
+            try store.backUp(now: date)
+            try store.backUp(now: date.addingTimeInterval(3600))
+        }
+        XCTAssertEqual(store.listBackups().count, 31)
+        try Data("mine".utf8).write(to: store.backups.appending(path: "mine.txt"))
+        // After a long break the old ones go only once there is a new one.
+        try store.backUp(now: noon.addingTimeInterval(300 * 86400))
+        XCTAssertEqual(store.listBackups().count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.backups.appending(path: "mine.txt").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.backups.appending(path: "unfinished").path))
+    }
+
+    func testDamagedLibraryKeepsItsOldBackups() throws {
+        try store.flush((0..<200).map { Note(text: "note \($0) " + String(repeating: "x", count: 500), saved: true) })
+        try store.backUp(now: start)
+        store = nil
+        try sqlite(".dbconfig defensive off", "UPDATE notes SET document = x'00' WHERE rowid = 5")
+        store = try Store(url: url)
+        XCTAssertThrowsError(try store.backUp(now: start.addingTimeInterval(60 * 86400)))
+        XCTAssertEqual(store.listBackups().count, 1)
+    }
+
+    func testBackupOpensInAnEmptyLibraryWithItsImages() throws {
+        let image = UUID()
+        try store.saveImage(Data("picture".utf8), as: image)
+        var note = Note(text: "keep me", saved: true, modified: start)
+        note.images = [Placed(id: image, frame: CGRect(x: 0, y: 0, width: 10, height: 10))]
+        try store.flush(note)
+        try store.backUp()
+        let backup = try XCTUnwrap(store.listBackups().first).url
+        let empty = folder.appending(path: "other/notes.sqlite")
+        let fresh = try Store(url: empty)
+        let copy = try fresh.prepare(backup)
+        XCTAssertEqual(copy.deletingLastPathComponent().path, empty.deletingLastPathComponent().path)
+        XCTAssertEqual(try fresh.load(), [])
+        let restored = try Store(url: copy)
+        XCTAssertEqual(try restored.load(), [note])
+        XCTAssertEqual(try restored.image(image), Data("picture".utf8))
+        XCTAssertEqual(try restored.search([["keep"]]), [note.id])
+
+        try Data("not a database".utf8).write(to: backup)
+        XCTAssertThrowsError(try fresh.prepare(backup))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertThrowsError(try fresh.prepare(folder.appending(path: "gone.sqlite")))
+    }
+
+    func testVersionLabelShowsWhatDiffers() {
+        let old = Note(text: "same\nold line", title: "T"), new = Note(text: "same\nnew line", title: "T")
+        XCTAssertEqual(old.line(changedFrom: new), "old line")
+        XCTAssertEqual(Note(text: "same", title: "T").line(changedFrom: new), "same")
+        XCTAssertNil(Note().line(changedFrom: new))
+    }
+
+    private func sqlite(_ sql: String...) throws {
+        let task = Process()
+        task.executableURL = URL(filePath: "/usr/bin/sqlite3")
+        task.arguments = [url.path] + sql
+        try task.run()
+        task.waitUntilExit()
+        XCTAssertEqual(task.terminationStatus, 0)
+    }
+
+    // MARK: Through the app
+
+    @MainActor private func launch() throws -> App {
+        _ = NSApplication.shared
+        let app = App(), suite = UUID().uuidString
+        app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        app.store = store
+        addTeardownBlock { @MainActor in
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            app.list.orderOut(nil)
+            app.panels.forEach { $0.orderOut(nil) }
+        }
+        return app
+    }
+
+    @MainActor func testChoosingAVersionChangesTheOpenNote() throws {
+        var note = Note(text: "before", saved: true, modified: start)
+        try store.flush(note)
+        try write(&note, "after", after: 500)
+        let app = try launch()
+        app.toggle()
+        app.open(note)
+        let panel = try XCTUnwrap(app.panels.last)
+        // Typed a moment ago and not written yet.
+        panel.editor.insertText(" all", replacementRange: NSRange(location: 5, length: 0))
+        let menu = try XCTUnwrap(panel.filingItems().last?.submenu)
+        let item = try XCTUnwrap(menu.items.last)
+        XCTAssertTrue(item.title.hasPrefix(start.menuLabel) && item.title.hasSuffix("before"))
+        panel.chooseVersion(item)
+        let opened = try XCTUnwrap(app.panels.last)
+        XCTAssertEqual(opened.editor.string, "before")
+        XCTAssertTrue(opened.isVisible)
+        XCTAssertEqual(app.panels.filter { $0.note.id == note.id }.count, 1)
+        XCTAssertTrue(try texts(note).contains("after all"))
+    }
+
+    @MainActor func testRestoringABackupReplacesTheLibraryAndKeepsTheCurrentOne() throws {
+        try store.flush(Note(text: "from the backup", saved: true))
+        try store.flush(Note(text: "old draft"))
+        try store.backUp(now: start)
+        try store.erase(store.load())
+        try store.flush(Note(text: "written since", saved: true))
+        let app = try launch()
+        app.toggle()
+        let panel = try XCTUnwrap(app.panels.first)
+        panel.editor.insertText("new draft", replacementRange: NSRange(location: 0, length: 0))
+        let menu = NSMenu()
+        app.menuNeedsUpdate(menu)
+        let item = try XCTUnwrap(menu.item(withTitle: "Restore Backup")?.submenu?.items.first)
+        app.confirmRestore = { _ in false }
+        app.chooseBackup(item)
+        XCTAssertEqual(panel.editor.string, "new draft")
+        app.confirmRestore = { _ in true }
+        app.chooseBackup(item)
+        XCTAssertEqual(Set(try app.store.load().map(\.text)), ["from the backup", "old draft"])
+        XCTAssertEqual(app.panels.map(\.editor.string), ["old draft"])
+        let safety = try XCTUnwrap(app.store.listBackups().first).url
+        XCTAssertEqual(Set(try Store(url: app.store.prepare(safety)).load().map(\.text)), ["written since", "new draft"])
+        // What is written now reaches the restored file.
+        try app.store.flush(Note(text: "later", saved: true))
+        XCTAssertEqual(try Store(url: url).load().count, 3)
+    }
+}

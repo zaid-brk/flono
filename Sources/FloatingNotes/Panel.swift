@@ -47,6 +47,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     var openList: (() -> Void)?
     var openCheatSheet: (() -> Void)?
     var didDelete: ((Note) -> Void)?
+    var restore: ((Note) -> Void)?
     var report: ((Error) -> Void)?
     /// Keeps an expanding note on screen.
     var fit: (CGRect) -> CGRect = { $0 }
@@ -290,8 +291,34 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         menu.addItem(item("New Tag\u{2026}", #selector(addTags)))
         tags.submenu = menu
+        let history = NSMenuItem(title: "Earlier Versions", action: nil, keyEquivalent: "")
+        history.submenu = versionMenu()
         return [item(note.pinned ? "Unpin Note" : "Pin Note", #selector(togglePinned)), tags,
-                item(note.archived ? "Unarchive Note" : "Archive Note", #selector(toggleArchived))]
+                item(note.archived ? "Unarchive Note" : "Archive Note", #selector(toggleArchived)), history]
+    }
+
+    private func versionMenu() -> NSMenu {
+        let menu = NSMenu()
+        let shown = current
+        for version in (try? store.versions(of: note.id)) ?? [] where !version.reads(like: shown) {
+            let item = menu.addItem(withTitle: version.modified.menuLabel, action: #selector(chooseVersion), keyEquivalent: "")
+            let words = NSMutableAttributedString(string: item.title, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+            // The line that differs tells versions apart better than the title they share.
+            if let line = version.line(changedFrom: shown) {
+                words.append(NSAttributedString(string: "  " + line.prefix(40) + (line.count > 40 ? "\u{2026}" : ""), attributes: [
+                    .font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.secondaryLabelColor]))
+            }
+            item.attributedTitle = words
+            item.representedObject = version
+            item.target = self
+        }
+        if menu.items.isEmpty { menu.addItem(withTitle: "None Yet", action: nil, keyEquivalent: "") }
+        return menu
+    }
+
+    @objc func chooseVersion(_ sender: NSMenuItem) {
+        guard let version = sender.representedObject as? Note, flush() else { return }
+        restore?(version)
     }
 
     /// Pins, tags and archive are for finding a note again, so an unsaved note is saved too.

@@ -42,6 +42,11 @@ struct Note: Codable, Equatable {
         deleted.map { Int((Double(Self.daysKept) - now.timeIntervalSince($0) / 86400).rounded(.up)) }
     }
 
+    /// Whether the note holds the same words, pictures and drawing. Its color or place may differ.
+    func reads(like other: Note) -> Bool {
+        title == other.title && text == other.text && format == other.format && images == other.images && ink == other.ink
+    }
+
     var isBlank: Bool { (title + text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty && ink.isEmpty }
 
     /// The title, or else the first line with something on it.
@@ -105,6 +110,7 @@ func claim(_ folder: URL) throws -> Bool {
 final class Store {
     private let queue = DispatchQueue(label: "notes.database")
     private let db: OpaquePointer
+    let url: URL
 
     init(url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
@@ -115,8 +121,15 @@ final class Store {
             throw StorageError(message: "Cannot open the notes database.")
         }
         db = handle
+        self.url = url
         try execute("CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, document BLOB NOT NULL)")
         try execute("CREATE TABLE IF NOT EXISTS images(id TEXT PRIMARY KEY, bytes BLOB NOT NULL)")
+        // What saved notes held before. The time a version was kept decides when it goes.
+        try execute("""
+            CREATE TABLE IF NOT EXISTS versions(id INTEGER PRIMARY KEY, note TEXT NOT NULL, document BLOB NOT NULL,
+                kept INTEGER NOT NULL DEFAULT (unixepoch()))
+            """)
+        try execute("CREATE INDEX IF NOT EXISTS versions_note ON versions(note)")
         // Overwrite erased notes instead of leaving their text in the file.
         try execute("PRAGMA secure_delete = ON")
         // Files from earlier builds can still hold old text in unused pages. Clean them once.
@@ -290,13 +303,7 @@ final class Store {
 
     func load() throws -> [Note] {
         try queue.sync {
-            var notes = [Note]()
-            try execute("SELECT document FROM notes") { stmt in
-                guard let bytes = sqlite3_column_blob(stmt, 0) else { throw self.failure }
-                let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
-                notes.append(try JSONDecoder().decode(Note.self, from: data))
-            }
-            return notes.sorted { $0.modified > $1.modified }
+            try notes("SELECT document FROM notes").sorted { $0.modified > $1.modified }
         }
     }
 
@@ -304,12 +311,145 @@ final class Store {
         if !note.saved && note.text.isEmpty && note.title.isEmpty && note.images.isEmpty && note.ink.isEmpty {
             try remove(note)
         } else {
+            try keepVersion(before: note)
             try execute("INSERT OR REPLACE INTO notes VALUES (?, ?)", note: note,
                         data: JSONEncoder().encode(note))
         }
     }
 
-    private func remove(_ note: Note) throws { try execute("DELETE FROM notes WHERE id = ?", note: note) }
+    private func remove(_ note: Note) throws {
+        try execute("DELETE FROM versions WHERE note = ?", note: note)
+        try execute("DELETE FROM notes WHERE id = ?", note: note)
+    }
+
+    // MARK: Earlier versions
+
+    private func notes(_ sql: String, _ id: UUID? = nil) throws -> [Note] {
+        var notes = [Note]()
+        try execute(sql, key: id) { stmt in
+            guard let bytes = sqlite3_column_blob(stmt, 0) else { throw self.failure }
+            notes.append(try JSONDecoder().decode(Note.self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))))
+        }
+        return notes
+    }
+
+    private static let history = "SELECT document FROM versions WHERE note = ? ORDER BY id DESC"
+
+    /// Typing again after a minute's pause starts a new version, and so do ten minutes without one.
+    private func keepVersion(before note: Note) throws {
+        guard let old = try notes("SELECT document FROM notes WHERE id = ?", note.id).first,
+              old.saved, !old.reads(like: note) else { return }
+        let last = try notes(Self.history + " LIMIT 1", note.id).first
+        guard note.modified.timeIntervalSince(old.modified) >= 60
+            || last.map({ note.modified.timeIntervalSince($0.modified) >= 600 }) ?? true else { return }
+        try keep(old)
+    }
+
+    private func keep(_ note: Note) throws {
+        guard !note.isBlank, try !notes(Self.history, note.id).contains(where: note.reads) else { return }
+        try execute("INSERT INTO versions(note, document) VALUES (?, ?)", note: note, data: JSONEncoder().encode(note))
+    }
+
+    /// What the note held before, newest first. Each has the date it was last edited.
+    func versions(of id: UUID) throws -> [Note] {
+        try queue.sync { try notes(Self.history, id).sorted { $0.modified > $1.modified } }
+    }
+
+    /// Puts an old version back as a new edit. What the note holds now becomes a version itself.
+    func restore(_ version: Note) throws -> Note? {
+        try queue.sync {
+            guard var note = try notes("SELECT document FROM notes WHERE id = ?", version.id).first else { return nil }
+            try saving {
+                try keep(note)
+                (note.title, note.text, note.format) = (version.title, version.text, version.format)
+                (note.images, note.ink, note.cursor, note.scroll) = (version.images, version.ink, version.cursor, version.scroll)
+                note.modified = .now
+                try execute("INSERT OR REPLACE INTO notes VALUES (?, ?)", note: note, data: JSONEncoder().encode(note))
+            }
+            return note
+        }
+    }
+
+    func dropOldVersions() throws {
+        try queue.sync { try execute("DELETE FROM versions WHERE kept < unixepoch() - \(Note.daysKept) * 86400") }
+    }
+
+    // MARK: Backups
+
+    var backups: URL { url.deletingLastPathComponent().appending(path: "Backups") }
+
+    private static let stamp: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return format
+    }()
+
+    /// Backups by date, newest first.
+    func listBackups() -> [(date: Date, url: URL)] {
+        ((try? FileManager.default.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "sqlite" }
+            .compactMap { file in Self.stamp.date(from: file.deletingPathExtension().lastPathComponent).map { ($0, file) } }
+            .sorted { $0.date > $1.date }
+    }
+
+    /// Copies the whole library, once a day unless asked for now. The copy gets its name only after it was
+    /// opened and checked, and only then do backups older than 30 days go.
+    func backUp(always: Bool = false, now: Date = .now) throws {
+        try backupQueue.sync { try copyLibrary(always, now) }
+    }
+
+    /// One at a time, as they share the name of the unfinished copy.
+    private let backupQueue = DispatchQueue(label: "notes.backup")
+
+    private func copyLibrary(_ always: Bool, _ now: Date) throws {
+        if !always, let last = listBackups().first?.date, Calendar.current.isDate(last, inSameDayAs: now) { return }
+        let files = FileManager.default
+        try files.createDirectory(at: backups, withIntermediateDirectories: true)
+        let part = backups.appending(path: "unfinished")
+        try? files.removeItem(at: part)
+        // No write can run meanwhile, and nothing else opens this file, so a plain copy is consistent.
+        // On the Mac's own disk the copy shares its storage with the original until either changes.
+        try queue.sync { try files.copyItem(at: url, to: part) }
+        do {
+            try Store(url: part).check()
+            try files.moveItem(at: part, to: backups.appending(path: Self.stamp.string(from: now) + ".sqlite"))
+        } catch {
+            try? files.removeItem(at: part)
+            throw error
+        }
+        for old in listBackups() where now.timeIntervalSince(old.date) > Double(Note.daysKept) * 86400 {
+            try? files.removeItem(at: old.url)
+        }
+    }
+
+    /// Reads everything once. The search index is left out, since it can be built again.
+    func check() throws {
+        _ = try load()
+        try queue.sync {
+            for table in ["notes", "images", "versions"] {
+                var result = ""
+                try execute("PRAGMA integrity_check(\(table))") { stmt in
+                    if let line = sqlite3_column_text(stmt, 0) { result += String(cString: line) }
+                }
+                guard result == "ok" else { throw StorageError(message: "The notes file is damaged.") }
+            }
+        }
+    }
+
+    /// A checked copy of a backup next to the library, ready to take its place.
+    func prepare(_ backup: URL) throws -> URL {
+        let copy = url.deletingLastPathComponent().appending(path: "restoring.sqlite")
+        try? FileManager.default.removeItem(at: copy)
+        do {
+            try FileManager.default.copyItem(at: backup, to: copy)
+            try Store(url: copy).check()
+        } catch {
+            try? FileManager.default.removeItem(at: copy)
+            throw StorageError(message: "This backup cannot be read. Your notes have not changed.")
+        }
+        return copy
+    }
 
     /// Permanently deletes notes, all or none.
     func erase(_ notes: [Note]) throws {
@@ -341,7 +481,10 @@ final class Store {
     /// Run at launch only, while no undo can bring one back.
     func dropUnusedImages() throws {
         try queue.sync {
-            try execute("DELETE FROM images WHERE NOT EXISTS (SELECT 1 FROM notes WHERE instr(notes.document, images.id) > 0)")
+            try execute("""
+                DELETE FROM images WHERE NOT EXISTS (SELECT 1 FROM notes WHERE instr(notes.document, images.id) > 0)
+                    AND NOT EXISTS (SELECT 1 FROM versions WHERE instr(versions.document, images.id) > 0)
+                """)
         }
     }
 

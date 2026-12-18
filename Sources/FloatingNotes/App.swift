@@ -14,7 +14,7 @@ final class App: NSObject, NSApplicationDelegate {
     var confirm: (String) -> Bool = { question in
         let alert = NSAlert()
         alert.messageText = question
-        alert.informativeText = "You can't undo this."
+        alert.informativeText = "You can't undo this. Backups can keep a copy for up to \(Note.daysKept) days."
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
         // Return must not erase anything by accident.
@@ -22,6 +22,16 @@ final class App: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
     }
+    var confirmRestore: (Date) -> Bool = { date in
+        let alert = NSAlert()
+        alert.messageText = "Go back to the backup from \(date.menuLabel)?"
+        alert.informativeText = "It replaces all notes. The notes you have now are backed up first."
+        alert.addButton(withTitle: "Restore").keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+    private var backupTimer: Timer?
+    private var backupFailed = false
     var previous: CGRect? {
         get {
             guard let string = defaults.string(forKey: "lastPanelFrame") else { return nil }
@@ -83,6 +93,11 @@ final class App: NSObject, NSApplicationDelegate {
             store = try Store(url: root.appending(path: "notes.sqlite"))
             _ = try? deletedNotes()
             try? store.dropUnusedImages()
+            backUp()
+            backupTimer = .scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.backUp() }
+            }
+            backupTimer?.tolerance = 600
             status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             if let url = Bundle.main.url(forResource: "FlonoTemplate", withExtension: "svg"),
                let mark = NSImage(contentsOf: url), mark.isValid {
@@ -240,6 +255,16 @@ final class App: NSObject, NSApplicationDelegate {
         panel.fit = { [weak self] in self?.placement.fit($0) ?? $0 }
         panel.didFocus = { [weak self, weak panel] in self?.lastFocused = panel }
         panel.didDelete = { [weak self, weak panel] in self?.offerUndo($0, from: panel?.settledFrame) }
+        panel.restore = { [weak self, weak panel] version in
+            guard let self, let panel else { return }
+            do {
+                guard let note = try self.store.restore(version) else { return }
+                panel.close()
+                // Closing the last note can hide the app.
+                NSApp.unhideWithoutActivation()
+                self.open(note)
+            } catch { self.show(error) }
+        }
         panel.didFile = { [weak self] in self?.list.orderOut(nil) }
         panel.knownTags = { [weak self] in (try? self?.savedNotes().flatMap(\.tags)) ?? [] }
         panel.openList = { [weak self] in self?.showList() }
@@ -378,6 +403,54 @@ final class App: NSObject, NSApplicationDelegate {
         showDeleted()
     }
 
+    // MARK: Backups
+
+    /// Checking a copy reads every image, so it stays off the main thread. Failing must not get in the way
+    /// of writing. The menu says so instead.
+    private func backUp() {
+        guard let store else { return }
+        DispatchQueue.global(qos: .utility).async {
+            try? store.dropOldVersions()
+            let failed = (try? store.backUp()) == nil
+            DispatchQueue.main.async { [weak self] in self?.backupFailed = failed }
+        }
+    }
+
+    private func backupMenu() -> NSMenu {
+        let menu = NSMenu()
+        if backupFailed { menu.addItem(withTitle: "Today's Backup Failed", action: nil, keyEquivalent: "") }
+        for (date, url) in store.listBackups() {
+            let item = menu.addItem(withTitle: date.menuLabel, action: #selector(chooseBackup), keyEquivalent: "")
+            item.representedObject = url
+            item.target = self
+        }
+        if menu.items.isEmpty { menu.addItem(withTitle: "None Yet", action: nil, keyEquivalent: "") }
+        return menu
+    }
+
+    @objc func chooseBackup(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL,
+              let date = store.listBackups().first(where: { $0.url == url })?.date,
+              panels.allSatisfy({ $0.flush() }), confirmRestore(date) else { return }
+        do {
+            let copy = try store.prepare(url), library = store.url
+            try store.backUp(always: true)
+            list.orderOut(nil)
+            toast.dismiss()
+            panels.forEach { $0.close() }
+            _ = try FileManager.default.replaceItemAt(library, withItemAt: copy)
+            do { store = try Store(url: library) } catch {
+                // The open file is the one just replaced. Anything written to it would be lost.
+                show(error)
+                return NSApp.terminate(nil)
+            }
+            NSApp.unhideWithoutActivation()
+            // Opens the drafts of the restored library, as after a launch.
+            started = false
+            toggle()
+        } catch { show(error) }
+    }
+
     /// Opens a saved note, or raises it if it is already open, ready for typing.
     /// A search result opens at its match.
     func bringUp(_ note: Note, at match: NSRange? = nil) {
@@ -462,6 +535,7 @@ extension App: NSMenuDelegate {
         _ = item("All Notes", #selector(showList), key: "k")
         _ = item("Archived", #selector(showArchived))
         _ = item("Recently Deleted", #selector(showDeleted))
+        menu.addItem(withTitle: "Restore Backup", action: nil, keyEquivalent: "").submenu = backupMenu()
         menu.addItem(.separator())
         item("Cheat Sheet", #selector(toggleCheatSheet), key: "/").state = cheatSheet.isVisible ? .on : .off
         menu.addItem(withTitle: "Quit Flono", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
