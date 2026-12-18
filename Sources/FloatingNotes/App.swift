@@ -294,6 +294,11 @@ final class App: NSObject, NSApplicationDelegate {
         panel.knownTags = { [weak self] in (try? self?.savedNotes().flatMap(\.tags)) ?? [] }
         panel.openList = { [weak self] in self?.showList() }
         panel.openCheatSheet = { [weak self] in self?.toggleCheatSheet() }
+        panel.searchCheatSheet = { [weak self] in
+            guard let sheet = self?.cheatSheet, sheet.isVisible else { return false }
+            sheet.find()
+            return true
+        }
         panel.report = { [weak self] in self?.show($0) }
         panel.didClose = { [weak self, weak panel] in
             self?.previous = panel?.fullFrame
@@ -377,6 +382,9 @@ final class App: NSObject, NSApplicationDelegate {
                                    y: note.settledFrame.maxY - size.height)
         }
         tint(cheatSheet, background)
+        cheatSheet.done = { [weak self] in
+            if let note = self?.lastFocused, note.isVisible { note.makeKeyAndOrderFront(nil) } else { self?.returnFocus() }
+        }
         cheatSheet.show(shortcut.binding, at: layout.fit(frame))
     }
 

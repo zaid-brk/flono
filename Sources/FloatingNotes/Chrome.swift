@@ -169,7 +169,9 @@ class TabButton: NSButton {
     // Buttons normally join the Tab order only with Full Keyboard Access on.
     override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
     // A window that never takes the keyboard has to act on the first click.
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { window?.canBecomeKey == false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        window?.canBecomeKey == false || (window as? NSPanel)?.becomesKeyOnlyIfNeeded == true
+    }
 
     func style(_ label: String, _ target: AnyObject, _ action: Selector) {
         title = label

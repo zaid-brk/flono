@@ -49,6 +49,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     var didClose: (() -> Void)?
     var openList: (() -> Void)?
     var openCheatSheet: (() -> Void)?
+    /// Moves to the search field of the cheat sheet, if that is open.
+    var searchCheatSheet: (() -> Bool)?
     var didDelete: ((Note) -> Void)?
     var restore: ((Note) -> Void)?
     /// Asks for the time of a reminder, for the note or for one of its items.
@@ -732,6 +734,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         case "n": (NSApp.delegate as? App)?.newNote()
         case "m": toggleCollapsed()
         case "k": showList()
+        case "f" where searchCheatSheet?() == true: break
         case "f": find(.showFindInterface)
         case "g": find(.nextMatch)
         case "/": openCheatSheet?()

@@ -307,9 +307,63 @@ final class FormatTests: XCTestCase {
         let list = try XCTUnwrap(scroll.documentView)
         XCTAssertGreaterThan(list.frame.height, 600)
         XCTAssertLessThanOrEqual(scroll.frame.height, 300)
-        XCTAssertEqual(scroll.contentView.bounds.maxY, list.frame.maxY, accuracy: 1)
+        XCTAssertEqual(scroll.contentView.bounds.minY, 0, accuracy: 1)
         XCTAssertTrue(panel.firstResponder === panel.editor)
         XCTAssertTrue(panel.performKeyEquivalent(with: slash))
         XCTAssertFalse(app.cheatSheet.isVisible)
+    }
+
+    @MainActor func testCommandFSearchesTheOpenCheatSheet() throws {
+        _ = NSApplication.shared
+        let app = App(), suite = UUID().uuidString
+        app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        app.store = try Store(url: url)
+        defer {
+            app.cheatSheet.dismiss()
+            app.panels.forEach { $0.orderOut(nil) }
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        app.toggle()
+        let panel = try XCTUnwrap(app.panels.first), sheet = app.cheatSheet
+        let find = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                    windowNumber: panel.windowNumber, context: nil, characters: "f",
+                                    charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3)!
+        app.toggleCheatSheet()
+        let all = sheet.shown.count
+        XCTAssertTrue(panel.performKeyEquivalent(with: find))
+        XCTAssertTrue(sheet.isKeyWindow)
+        let field = try XCTUnwrap(sheet.filter.currentEditor() as? NSTextView)
+        field.insertText("remind", replacementRange: field.selectedRange())
+        XCTAssertEqual(sheet.shown, ["Remind me, or about this item"])
+        field.insertText("zzz", replacementRange: field.selectedRange())
+        XCTAssertEqual(sheet.shown, [])
+        // Escape shows everything again and gives the note the keyboard.
+        XCTAssertTrue(sheet.control(sheet.filter, textView: field, doCommandBy: #selector(NSResponder.cancelOperation)))
+        XCTAssertEqual(sheet.shown.count, all)
+        XCTAssertTrue(sheet.isVisible && panel.isKeyWindow)
+        XCTAssertTrue(panel.performKeyEquivalent(with: find))
+        sheet.dismiss()
+        XCTAssertTrue(panel.isKeyWindow)
+        // Without the sheet, the note's own find bar opens.
+        XCTAssertTrue(panel.performKeyEquivalent(with: find))
+        XCTAssertFalse(sheet.isVisible)
+        XCTAssertEqual(panel.editor.enclosingScrollView?.isFindBarVisible, true)
+    }
+
+    @MainActor func testCheatSheetWords() {
+        func found(_ query: String) -> [String] {
+            CheatSheet.groups.flatMap { group in
+                group.1.filter { CheatSheet.matches(query, "\($0.0) \($0.1) \(group.0)") }.map(\.1)
+            }
+        }
+        XCTAssertTrue(found("command b").contains("Bold"))
+        XCTAssertEqual(found("cmd-shift-r"), ["Undo, redo", "Remind me, or about this item"])
+        XCTAssertEqual(found("\u{21E7}\u{2318}R"), found("cmd-shift-r"))
+        XCTAssertTrue(found("escape").contains("Stop drawing"))
+        XCTAssertTrue(found("esc").contains("Stop drawing"))
+        XCTAssertTrue(found("[x]").contains("Checked item"))
+        XCTAssertTrue(found("#").contains("Heading"))
+        XCTAssertEqual(found("drawing").count, 5)
+        XCTAssertEqual(found("  ").count, CheatSheet.groups.map(\.1.count).reduce(0, +))
     }
 }
