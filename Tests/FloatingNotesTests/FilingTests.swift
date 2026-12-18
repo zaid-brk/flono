@@ -169,6 +169,31 @@ final class FilingTests: XCTestCase {
         XCTAssertTrue(app.list.dots.allSatisfy(\.isHidden))
     }
 
+    @MainActor func testResultOpensAtItsMatchAndKeepsTheDraft() throws {
+        var long = note("Long")
+        long.text = String(repeating: "filler\n", count: 100) + "call the plumber today"
+        let app = try launch([long, note("Other")])
+        let draft = try XCTUnwrap(app.panels.first)
+        draft.editor.insertText("Half a thought", replacementRange: NSRange(location: 0, length: 0))
+        app.showList()
+        app.list.filter.currentEditor()?.insertText("plumer")
+        XCTAssertEqual(titles(app), ["Long"])
+        XCTAssertEqual(app.list.words, ["plumber"])
+        app.list.filter.currentEditor()?.doCommand(by: #selector(NSResponder.insertNewline))
+        let opened = try XCTUnwrap(app.panels.last)
+        XCTAssertEqual(opened.note.id, long.id)
+        XCTAssertEqual(opened.editor.selectedRange().location, 700 + "call the plumber".count)
+        XCTAssertTrue(opened.firstResponder === opened.editor)
+        XCTAssertTrue(draft.isVisible)
+        XCTAssertEqual(draft.editor.string, "Half a thought")
+        XCTAssertFalse(draft.note.saved)
+        // Words typed a moment ago are found too.
+        opened.editor.insertText(" and the electrician", replacementRange: opened.editor.selectedRange())
+        app.showList()
+        app.list.filter.currentEditor()?.insertText("electrician")
+        XCTAssertEqual(titles(app), ["Long"])
+    }
+
     @MainActor func testFilingFromTheMenuKeepsTheEditedDate() throws {
         let old = note("One", age: 500)
         let app = try launch([old, note("Other", tags: ["school"])])

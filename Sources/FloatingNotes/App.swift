@@ -282,6 +282,8 @@ final class App: NSObject, NSApplicationDelegate {
     private func present(_ kind: NotesList.Kind) {
         let trash = kind == .deleted
         let notes: [Note]
+        // Search reads what is stored, so write the latest typing first.
+        guard panels.allSatisfy({ !$0.note.saved || $0.flush() }) else { return }
         do {
             notes = switch kind {
             case .saved: try savedNotes()
@@ -298,7 +300,10 @@ final class App: NSObject, NSApplicationDelegate {
         tint(list, background)
         list.choose = { [weak self] in
             guard let self, let note = trash ? self.undelete($0) : $0 else { return }
-            self.bringUp(note)
+            self.bringUp(note, at: place(of: self.list.words, in: note.text))
+        }
+        list.search = { [weak self] query, notes in
+            self.map { FloatingNotes.search(query, in: notes, $0.store) } ?? Found(notes: [])
         }
         list.erase = { [weak self] in self?.erase($0) }
         list.cancel = { [weak self, weak origin] in
@@ -374,13 +379,15 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     /// Opens a saved note, or raises it if it is already open, ready for typing.
-    func bringUp(_ note: Note) {
+    /// A search result opens at its match.
+    func bringUp(_ note: Note, at match: NSRange? = nil) {
         list.orderOut(nil)
         guard panels.contains(where: { $0.isVisible }) || restoreGroup() else { return }
         open(note)
         guard let panel = panels.first(where: { $0.note.id == note.id }) else { return }
         if panel.note.collapsed { panel.toggleCollapsed() }
         panel.makeFirstResponder(panel.editor)
+        if let match { panel.jump(to: match) }
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {

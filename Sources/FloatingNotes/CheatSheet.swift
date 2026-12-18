@@ -16,6 +16,8 @@ final class CheatSheet: FloatingPanel {
         ]),
         ("Text", [
             ("\u{2318}B", "Bold"),
+            ("\u{2318}F", "Find in this note"),
+            ("\u{2318}G, \u{21E7}\u{2318}G", "Next, previous match"),
             ("\u{2318}Return", "Check or uncheck an item"),
             ("\u{2318}Z, \u{21E7}\u{2318}Z", "Undo, redo"),
             ("\u{2318}A, \u{2318}C, \u{2318}X, \u{2318}V", "Select all, copy, cut, paste"),
@@ -41,6 +43,7 @@ final class CheatSheet: FloatingPanel {
         ]),
         ("All Notes", [
             ("\u{2318}K", "Open the list"),
+            ("Type any words", "Search titles and text"),
             ("\u{2191} \u{2193} and Return", "Pick a note"),
             ("#school", "Only notes with that tag"),
             ("Click a dot", "Only that bookmark color"),

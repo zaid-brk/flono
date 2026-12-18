@@ -109,6 +109,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         editor.textContainer?.lineFragmentPadding = 0
         editor.drawsBackground = false
         editor.allowsUndo = true
+        editor.usesFindBar = true
+        editor.isIncrementalSearchingEnabled = true
         editor.load(note.text, note.format)
         for placed in note.images {
             // A missing picture keeps its place, so saving the note cannot lose the reference.
@@ -454,6 +456,26 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         }
     }
 
+    // MARK: Finding
+
+    /// Puts the cursor after the match, so typing does not replace it, and flashes it.
+    func jump(to match: NSRange) {
+        finishResize()
+        guard match.upperBound <= editor.string.utf16.count else { return }
+        editor.setSelectedRange(NSRange(location: match.upperBound, length: 0))
+        editor.scrollRangeToVisible(match)
+        editor.showFindIndicator(for: match)
+    }
+
+    /// The system's find bar, which also handles Escape and Return.
+    private func find(_ action: NSTextFinder.Action) {
+        if editor.ink.drawing { toggleDrawing() }
+        if note.collapsed { toggleCollapsed() }
+        let sender = NSMenuItem()
+        sender.tag = action.rawValue
+        editor.performTextFinderAction(sender)
+    }
+
     // MARK: Editing and saving
 
     func textDidChange(_ notification: Notification) { edited() }
@@ -582,6 +604,10 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
             toggleDrawing()
             return true
         }
+        if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "g" {
+            find(.previousMatch)
+            return true
+        }
         guard flags == .command else {
             return super.performKeyEquivalent(with: event)
         }
@@ -591,6 +617,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         case "n": (NSApp.delegate as? App)?.newNote()
         case "m": toggleCollapsed()
         case "k": showList()
+        case "f": find(.showFindInterface)
+        case "g": find(.nextMatch)
         case "/": openCheatSheet?()
         case "b" where firstResponder === editor: editor.toggleStrong()
         case "\r" where firstResponder === editor: editor.toggleChecked()
