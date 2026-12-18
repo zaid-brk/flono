@@ -606,8 +606,9 @@ final class App: NSObject, NSApplicationDelegate {
         if let frame = lastFocused?.fullFrame ?? panels.last?.fullFrame { previous = frame }
         guard panels.allSatisfy({ $0.flush() }) else { return .terminateCancel }
         cleanSmokeFixture()
-        guard let alerts, let due = try? store.due() else { return .terminateNow }
+        guard let alerts, let store, let due = try? store.due() else { return .terminateNow }
         // A reminder set just now must reach macOS first. An unanswered permission question must not block quitting.
+        // Both ways out need the main queue, so never call terminate from a block on it.
         alerts.match(due)
         var waiting = true
         let quit = { if waiting { waiting = false; sender.reply(toApplicationShouldTerminate: true) } }
