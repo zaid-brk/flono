@@ -260,10 +260,11 @@ final class Editor: NSTextView, NSTextStorageDelegate {
 
     // MARK: Looks
 
-    private static func paragraph(indent: CGFloat = 0, before: CGFloat = 0) -> NSParagraphStyle {
+    private static func paragraph(indent: CGFloat = 0, before: CGFloat = 0, after: CGFloat = 0) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3
         style.headIndent = indent
+        style.tailIndent = -after
         style.paragraphSpacingBefore = before
         return style
     }
@@ -297,6 +298,8 @@ final class Editor: NSTextView, NSTextStorageDelegate {
 
     override func didChangeText() {
         restyle()
+        // A bell moves with the end of its line, past the part the text system redraws.
+        if !reminded.isEmpty { needsDisplay = true }
         super.didChangeText()
     }
 
@@ -311,7 +314,8 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         let start = storage.attribute(.item, at: line.location, effectiveRange: nil)
         storage.removeAttribute(.item, range: line)
         storage.addAttributes([.foregroundColor: NSColor.labelColor, .paragraphStyle: Self.paragraph(
-            indent: mark == nil ? 0 : Self.indent, before: heading ? 6 : 0)], range: line)
+            indent: mark == nil ? 0 : Self.indent, before: heading ? 6 : 0,
+            after: mark == .open && (start as? String).flatMap(UUID.init).map(reminded.contains) == true ? 18 : 0)], range: line)
         if heading { storage.addAttribute(.heading, value: true, range: line) }
         guard let mark else { return }
         // Small enough that the sign's own font cannot make the line taller. The real one is drawn over it.
@@ -327,6 +331,49 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor,
                                .strikethroughStyle: NSUnderlineStyle.single.rawValue],
                               range: NSRange(location: line.location + 2, length: line.length - 2))
+    }
+
+    // MARK: Reminders
+
+    /// Items to draw a bell after.
+    var reminded = Set<UUID>() {
+        didSet {
+            guard reminded != oldValue else { return }
+            // Lines with a bell leave room for it.
+            dirty = NSRange(location: 0, length: storage.length)
+            restyle()
+            needsDisplay = true
+        }
+    }
+
+    private func item(of line: NSRange) -> UUID? {
+        guard line.length > 0 else { return nil }
+        return (storage.attribute(.item, at: line.location, effectiveRange: nil) as? String).flatMap(UUID.init)
+    }
+
+    /// The unchecked item on the line at this position.
+    func openItem(at location: Int) -> UUID? {
+        let line = line(at: min(location, storage.length))
+        return mark(in: line) == .open ? item(of: line) : nil
+    }
+
+    /// The words of an item.
+    func words(of item: UUID) -> NSRange? {
+        guard let at = format?.items.first(where: { $0.id == item })?.at else { return nil }
+        let line = line(at: at), words = text.substring(with: line).trimmingCharacters(in: .newlines)
+        return NSRange(location: at + 2, length: max(0, words.utf16.count - 2))
+    }
+
+    private func drawBell(after line: NSRange) {
+        guard let id = item(of: line), reminded.contains(id), let layoutManager else { return }
+        let end = text.substring(with: line).trimmingCharacters(in: .newlines).utf16.count
+        let glyph = layoutManager.glyphIndexForCharacter(at: line.location + end - 1)
+        let row = layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+        let box = CGRect(x: textContainerOrigin.x + row.maxX + 5, y: textContainerOrigin.y + row.minY + (row.height - 3 - 11) / 2,
+                         width: 11, height: 11)
+        NSImage(systemSymbolName: "bell.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .regular).applying(.init(paletteColors: [.secondaryLabelColor])))?
+            .draw(in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
     // MARK: Boxes
@@ -347,6 +394,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         guard let layoutManager, let textContainer, storage.length > 0 else { return }
         let glyphs = layoutManager.glyphRange(forBoundingRect: dirtyRect, in: textContainer)
         for line in lines(in: layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)) {
+            if mark(in: line) == .open { drawBell(after: line) }
             guard let box = place(of: line), box.intersects(dirtyRect) else { continue }
             let done = mark(in: line) == .done
             if mark(in: line) == .bullet {
