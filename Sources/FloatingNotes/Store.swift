@@ -133,13 +133,18 @@ final class Store {
     /// The index is written together with each note, so a damaged one would keep notes from being saved.
     /// It only repeats what the notes hold: drop it, try again, and let the next launch build a new one.
     private func saving(_ work: () throws -> Void) throws {
-        do { try work() } catch let error as StorageError where hasIndex && error.code == SQLITE_CORRUPT {
+        do { try work() } catch let error as StorageError where hasIndex
+            // A missing or unreadable part of the index is a plain error, not corruption.
+            && [SQLITE_CORRUPT, SQLITE_ERROR].contains(error.code) {
             try transaction {
                 for name in ["replace", "add", "remove"] { try execute("DROP TRIGGER IF EXISTS words_\(name)") }
                 try execute("PRAGMA user_version = 1")
             }
             hasIndex = false
-            try? execute("DROP TABLE words")
+            // ponytail: SQLite cannot drop an index whose settings are unreadable, and its defensive mode, on by
+            // default in macOS, forbids repairing them. Saving works without it and search reads the notes.
+            // Moving the notes to a new file would get the index back if this ever happens.
+            try? execute("DROP TABLE IF EXISTS words")
             try work()
         }
     }

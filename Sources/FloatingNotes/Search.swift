@@ -27,14 +27,16 @@ func search(_ query: String, in notes: [Note], _ store: Store) -> Found {
             // That was how words start. With few results, look inside words too, and always in scripts that
             // run words together or attach to them, from Hebrew and Arabic to Chinese. Each word takes a pass
             // over every word in the notes, so a pasted paragraph stops here.
-            let joined = words.contains { $0.unicodeScalars.contains { $0.value >= 0x590 } }
+            let joined = words.contains { $0.unicodeScalars.contains { $0.value >= 0x590 && !(0x1E00...0x2BFF ~= $0.value) } }
             guard words.count <= 6, hits.count < 8 || joined else { return Found(notes: hits, words: words) }
             // One letter is inside nearly every word, but in Chinese or Japanese it can be a word itself.
             let inside = try words.map { word in
                 [word] + (word.count == 1 && word.first!.isASCII ? [] : try store.terms(containing: word))
             }
             let known = Set(hits.map(\.id))
-            hits += ranked(try indexed(inside).filter { !known.contains($0.id) }, phrase)
+            // A whole sentence can be one word of the index there, so read the notes instead.
+            let more = joined ? matching(pool, phrase) : try indexed(inside)
+            hits += ranked(more.filter { !known.contains($0.id) }, phrase)
             guard hits.isEmpty else { return Found(notes: hits, words: words) }
 
             // Only the words found nowhere can be typos. The others are still pointed out as typed.
@@ -55,14 +57,14 @@ private func isIndexed(_ word: String) -> Bool {
 /// Exact titles first, then titles that start with the words, hold them, and then notes that hold them together.
 /// Ties keep their order.
 private func ranked(_ notes: [Note], _ phrase: String) -> [Note] {
-    let single = !phrase.contains(" ")
+    let single = !phrase.contains(" "), phrase = straight(phrase), quoted = phrase.contains("'")
     func rank(_ note: Note) -> Int {
-        let heading = note.heading
+        let heading = quoted ? straight(note.heading) : note.heading
         if let range = heading.range(of: phrase, options: loose) {
             return range == heading.startIndex..<heading.endIndex ? 0 : range.lowerBound == heading.startIndex ? 1 : 2
         }
         // A single word is in every one of these notes already.
-        return single || note.text.range(of: phrase, options: loose) != nil ? 3 : 4
+        return single || (quoted ? straight(note.text) : note.text).range(of: phrase, options: loose) != nil ? 3 : 4
     }
     return notes.enumerated().map { (rank($1), $0, $1) }.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
 }

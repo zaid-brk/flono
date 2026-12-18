@@ -146,6 +146,31 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(try store.load(), [])
     }
 
+    /// Damage that SQLite reports as a plain error. An index with unreadable settings cannot be dropped.
+    func testBrokenIndexPartsDoNotStopSaving() throws {
+        for (damage, rebuilt) in [("DROP TABLE words_content", true), ("DROP TABLE words", true),
+                                  ("DELETE FROM words_config", false), ("DROP TABLE words_config", false)] {
+            var note = try add("Kept", "persimmon")
+            let gone = try add("Gone", "quince")
+            store = nil
+            try sqlite(".dbconfig defensive off", damage)
+            for text in ["medlar", "damson"] {
+                store = try Store(url: url)
+                note.text = text
+                try store.flush(note)
+                if text == "medlar" { try store.erase([gone]) }
+                XCTAssertEqual(try store.load(), [note], damage)
+                XCTAssertEqual(try titles(text), ["Kept"], damage)
+                store = nil
+            }
+            store = try Store(url: url)
+            XCTAssertEqual((try? store.search([["damson"]])) == [note.id], rebuilt, damage)
+            store = nil
+            try FileManager.default.removeItem(at: folder)
+            store = try Store(url: url)
+        }
+    }
+
     func testTypoPointsOutTypedWordsAndStaysInsideTheTag() throws {
         let text = "they gathered other things there, then bathed\nbook the restaurant"
         try add("Dinner", text, tags: ["home"])
@@ -159,6 +184,8 @@ final class SearchTests: XCTestCase {
     func testEitherApostropheLeadsToTheLine() throws {
         let text = "first line\nplease don\u{2019}t forget"
         try add("Note", text)
+        try add("Don\u{2019}t")
+        XCTAssertEqual(try titles("don't"), ["Don\u{2019}t", "Note"])
         for query in ["don't", "don\u{2019}t"] {
             let words = try find(query).words
             XCTAssertEqual(place(of: words, in: text), NSRange(location: 18, length: 5))
@@ -169,8 +196,9 @@ final class SearchTests: XCTestCase {
 
     func testJoinedScriptsAlwaysLookInsideWords() throws {
         for index in 0..<8 { try add("\(index)", "\u{4F1A}\u{8B70}") }
+        try store.flush((0..<150).map { Note(text: "\u{7B2C}\($0)\u{56DE}\u{4F1A}\u{8B70}", saved: true) })
         try add("Inside", "\u{660E}\u{65E5}\u{306E}\u{4F1A}\u{8B70}")
-        XCTAssertEqual(try titles("\u{4F1A}\u{8B70}").count, 9)
+        XCTAssertEqual(try titles("\u{4F1A}\u{8B70}").count, 159)
     }
 
     private func sqlite(_ sql: String...) throws {
