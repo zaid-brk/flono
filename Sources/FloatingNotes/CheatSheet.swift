@@ -190,6 +190,11 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
         filter.stringValue = ""
         fill()
         done?()
+        // With no note to go back to, only leaving the screen for a moment lets go of the keyboard.
+        if isKeyWindow {
+            orderOut(nil)
+            orderFrontRegardless()
+        }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

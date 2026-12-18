@@ -350,6 +350,46 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(panel.editor.enclosingScrollView?.isFindBarVisible, true)
     }
 
+    @MainActor func testLeavingTheCheatSheetSearchLetsGoOfTheKeyboard() throws {
+        _ = NSApplication.shared
+        let app = App(), suite = UUID().uuidString
+        app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        app.store = try Store(url: url)
+        defer {
+            app.list.orderOut(nil)
+            app.cheatSheet.dismiss()
+            app.panels.forEach { $0.orderOut(nil) }
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        app.toggle()
+        app.newNote()
+        let first = try XCTUnwrap(app.panels.first), second = try XCTUnwrap(app.panels.last), sheet = app.cheatSheet
+        XCTAssertFalse(first === second)
+        func escape() throws {
+            let field = try XCTUnwrap(sheet.filter.currentEditor() as? NSTextView)
+            XCTAssertTrue(sheet.control(sheet.filter, textView: field, doCommandBy: #selector(NSResponder.cancelOperation)))
+            XCTAssertTrue(sheet.isVisible)
+        }
+        app.toggleCheatSheet()
+        // The list opened during a search goes back to the note.
+        sheet.find()
+        app.showList()
+        XCTAssertTrue(app.list.isVisible)
+        app.list.cancel?()
+        XCTAssertTrue(second.isKeyWindow)
+        // Without the last note used, another visible one gets the keyboard.
+        second.close()
+        XCTAssertNil(app.lastFocused)
+        sheet.find()
+        try escape()
+        XCTAssertTrue(first.isKeyWindow)
+        // Without any note, nothing in the app keeps it.
+        first.orderOut(nil)
+        sheet.find()
+        try escape()
+        XCTAssertFalse(sheet.isKeyWindow)
+    }
+
     @MainActor func testCheatSheetWords() {
         func found(_ query: String) -> [String] {
             CheatSheet.groups.flatMap { group in
