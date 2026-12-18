@@ -121,10 +121,62 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(try store.load(), [note])
     }
 
-    private func sqlite(_ sql: String) throws {
+    func testDamagedIndexDoesNotStopSavingOrErasing() throws {
+        var note = try add("Kept", "persimmon")
+        let gone = try add("Gone", "quince")
+        store = nil
+        try sqlite(".dbconfig defensive off", "UPDATE words_data SET block = x'ffffffffffff'")
+        store = try Store(url: url)
+        note.text = "medlar"
+        try store.flush(note)
+        try store.erase([gone])
+        XCTAssertEqual(try store.load(), [note])
+        // Until the next launch, search reads the notes.
+        XCTAssertThrowsError(try store.search([["medlar"]]))
+        XCTAssertEqual(try titles("medlar"), ["Kept"])
+        store = nil
+        store = try Store(url: url)
+        XCTAssertEqual(try store.search([["medlar"]]), [note.id])
+        XCTAssertEqual(try store.search([["quince"]]), [])
+        // Erasing is also the first write after the damage in some sessions.
+        store = nil
+        try sqlite(".dbconfig defensive off", "UPDATE words_data SET block = x'ffffffffffff'")
+        store = try Store(url: url)
+        try store.erase([note])
+        XCTAssertEqual(try store.load(), [])
+    }
+
+    func testTypoPointsOutTypedWordsAndStaysInsideTheTag() throws {
+        let text = "they gathered other things there, then bathed\nbook the restaurant"
+        try add("Dinner", text, tags: ["home"])
+        let found = try find("the restaraunt")
+        XCTAssertEqual(found.words, ["the", "restaurant"])
+        XCTAssertEqual(place(of: found.words, in: text), (text as NSString).range(of: "the restaurant"))
+        try add("Same typo", "restaraunt", tags: ["work"])
+        XCTAssertEqual(try titles("restaraunt #home"), ["Dinner"])
+    }
+
+    func testEitherApostropheLeadsToTheLine() throws {
+        let text = "first line\nplease don\u{2019}t forget"
+        try add("Note", text)
+        for query in ["don't", "don\u{2019}t"] {
+            let words = try find(query).words
+            XCTAssertEqual(place(of: words, in: text), NSRange(location: 18, length: 5))
+            XCTAssertEqual(excerpt(of: Note(text: text, title: "Note"), words), "please don\u{2019}t forget")
+            XCTAssertEqual(matches(of: words, in: "don\u{2019}t").count, 1)
+        }
+    }
+
+    func testJoinedScriptsAlwaysLookInsideWords() throws {
+        for index in 0..<8 { try add("\(index)", "\u{4F1A}\u{8B70}") }
+        try add("Inside", "\u{660E}\u{65E5}\u{306E}\u{4F1A}\u{8B70}")
+        XCTAssertEqual(try titles("\u{4F1A}\u{8B70}").count, 9)
+    }
+
+    private func sqlite(_ sql: String...) throws {
         let task = Process()
         task.executableURL = URL(filePath: "/usr/bin/sqlite3")
-        task.arguments = [url.path, sql]
+        task.arguments = [url.path] + sql
         try task.run()
         task.waitUntilExit()
         XCTAssertEqual(task.terminationStatus, 0)
@@ -182,9 +234,10 @@ final class SearchTests: XCTestCase {
             notes.append(Note(text: text + (index == 7000 ? "\nthe quiet restaurant by the harbor" : ""), saved: true, title: "Note \(index)"))
         }
         try store.flush(notes)
-        for query in ["a", "no", "note", "note 70", "restaurant harbor", "restaraunt", "qqqqq", "over the s"] {
+        for query in ["a", "no", "note", "note 70", "restaurant harbor", "restaraunt", "qqqqq", "over the s",
+                      words.prefix(100).joined(separator: " ")] {
             let times = (0..<5).map { _ in ContinuousClock().measure { _ = search(query, in: notes, store) } }.sorted()
-            print("search", query, times[2], times[4])
+            print("search", query.prefix(20), times[2], times[4])
             XCTAssertLessThan(times[2], .milliseconds(250), query)
         }
         XCTAssertEqual(search("restaraunt harbor", in: notes, store).notes.map(\.title), ["Note 7000"])

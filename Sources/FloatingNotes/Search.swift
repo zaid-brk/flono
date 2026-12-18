@@ -24,8 +24,11 @@ func search(_ query: String, in notes: [Note], _ store: Store) -> Found {
     if words.allSatisfy(isIndexed) {
         do {
             var hits = ranked(try indexed(words.map { [$0] }), phrase)
-            // That was how words start. With few results, look inside words too.
-            guard hits.count < 8 else { return Found(notes: hits, words: words) }
+            // That was how words start. With few results, look inside words too, and always in scripts that
+            // run words together or attach to them, from Hebrew and Arabic to Chinese. Each word takes a pass
+            // over every word in the notes, so a pasted paragraph stops here.
+            let joined = words.contains { $0.unicodeScalars.contains { $0.value >= 0x590 } }
+            guard words.count <= 6, hits.count < 8 || joined else { return Found(notes: hits, words: words) }
             // One letter is inside nearly every word, but in Chinese or Japanese it can be a word itself.
             let inside = try words.map { word in
                 [word] + (word.count == 1 && word.first!.isASCII ? [] : try store.terms(containing: word))
@@ -34,9 +37,11 @@ func search(_ query: String, in notes: [Note], _ store: Store) -> Found {
             hits += ranked(try indexed(inside).filter { !known.contains($0.id) }, phrase)
             guard hits.isEmpty else { return Found(notes: hits, words: words) }
 
-            let meant = try inside.map { try store.search([$0]).isEmpty ? try store.terms(near: $0[0]) : $0 }
+            // Only the words found nowhere can be typos. The others are still pointed out as typed.
+            let meant = try inside.map { try indexed([$0]).isEmpty ? try store.terms(near: $0[0]) : $0 }
             guard meant != inside, meant.allSatisfy({ !$0.isEmpty }) else { return Found(notes: []) }
-            return Found(notes: try indexed(meant), words: meant.flatMap { $0 })
+            return Found(notes: try indexed(meant),
+                         words: zip(inside, meant).flatMap { $0 == $1 ? [$0[0]] : $1 })
         } catch {}
     }
     return Found(notes: ranked(matching(pool, phrase), phrase), words: words)
@@ -80,6 +85,9 @@ func typos(_ a: String, _ b: String) -> Int {
 
 // MARK: Where a match is
 
+/// The index takes both apostrophes as the same, so finding the place must too. Positions stay the same.
+private func straight(_ string: String) -> String { string.replacingOccurrences(of: "\u{2019}", with: "'") }
+
 /// The first place a word starts with this, or else the first place it appears at all.
 private func find(_ word: String, in text: NSString, _ range: NSRange) -> NSRange? {
     var left = range, inside: NSRange?
@@ -96,8 +104,8 @@ private func find(_ word: String, in text: NSString, _ range: NSRange) -> NSRang
 
 /// The passage to show and jump to: all the words together, or else the first one on the line with the most of them.
 func place(of words: [String], in string: String) -> NSRange? {
-    let text = string as NSString, all = NSRange(location: 0, length: text.length)
     guard !words.isEmpty else { return nil }
+    let text = straight(string) as NSString, all = NSRange(location: 0, length: text.length), words = words.map(straight)
     if let range = find(words.joined(separator: " "), in: text, all) { return range }
     var best: (count: Int, range: NSRange)?, at = 0
     while at < text.length {
@@ -141,6 +149,6 @@ func excerpt(of note: Note, _ words: [String]) -> String? {
 
 /// Every place in a line to point out.
 func matches(of words: [String], in string: String) -> [NSRange] {
-    let text = string as NSString
-    return words.compactMap { find($0, in: text, NSRange(location: 0, length: text.length)) }
+    let text = straight(string) as NSString
+    return words.compactMap { find(straight($0), in: text, NSRange(location: 0, length: text.length)) }
 }

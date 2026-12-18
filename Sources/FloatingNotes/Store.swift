@@ -83,6 +83,7 @@ extension Note {
 
 struct StorageError: LocalizedError {
     let message: String
+    var code: Int32 = 0
     var errorDescription: String? { message }
 }
 
@@ -121,9 +122,35 @@ final class Store {
         // Files from earlier builds can still hold old text in unused pages. Clean them once.
         var version = 0
         try execute("PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
-        if version == 0, (try? execute("VACUUM")) != nil { try? execute("PRAGMA user_version = 1") }
+        if version == 0, (try? execute("VACUUM")) != nil, (try? execute("PRAGMA user_version = 1")) != nil { version = 1 }
         // Notes must open even if the index cannot be built. Search then looks through the notes themselves.
-        if version < 2 { try? buildIndex() }
+        hasIndex = version > 1 || (version == 1 && (try? buildIndex()) != nil)
+    }
+
+    /// Only the store queue uses this after launch.
+    private var hasIndex = false
+
+    /// The index is written together with each note, so a damaged one would keep notes from being saved.
+    /// It only repeats what the notes hold: drop it, try again, and let the next launch build a new one.
+    private func saving(_ work: () throws -> Void) throws {
+        do { try work() } catch let error as StorageError where hasIndex && error.code == SQLITE_CORRUPT {
+            try transaction {
+                for name in ["replace", "add", "remove"] { try execute("DROP TRIGGER IF EXISTS words_\(name)") }
+                try execute("PRAGMA user_version = 1")
+            }
+            hasIndex = false
+            try? execute("DROP TABLE words")
+            try work()
+        }
+    }
+
+    private func indexQuery(_ sql: String, _ text: String, row: @escaping (String) -> Void) throws {
+        try queue.sync {
+            guard hasIndex else { throw StorageError(message: "There is no search index.") }
+            try execute(sql, text: text) { stmt in
+                if let word = sqlite3_column_text(stmt, 0) { row(String(cString: word)) }
+            }
+        }
     }
 
     /// The words of saved notes. Triggers keep it in step with every write, in the same transaction, so a
@@ -143,6 +170,8 @@ final class Store {
             """
         }
         try transaction {
+            try execute("DROP TABLE IF EXISTS terms")
+            try execute("DROP TABLE IF EXISTS words")
             try execute("""
                 CREATE VIRTUAL TABLE words USING fts5(id UNINDEXED, title, text, prefix = '1 2 3',
                     tokenize = 'unicode61 remove_diacritics 2')
@@ -187,14 +216,12 @@ final class Store {
         let query = groups.map { group in
             "(" + group.map { "\"\($0.replacingOccurrences(of: "\"", with: "\"\""))\"*" }.joined(separator: " OR ") + ")"
         }.joined(separator: " AND ")
-        return try queue.sync {
-            var found = [UUID]()
-            // A word in the title counts for more.
-            try execute("SELECT id FROM words WHERE words MATCH ? ORDER BY bm25(words, 0, 8, 1)", text: query) { stmt in
-                if let id = sqlite3_column_text(stmt, 0).flatMap({ UUID(uuidString: String(cString: $0)) }) { found.append(id) }
-            }
-            return found
+        var found = [UUID]()
+        // A word in the title counts for more.
+        try indexQuery("SELECT id FROM words WHERE words MATCH ? ORDER BY bm25(words, 0, 8, 1)", query) {
+            if let id = UUID(uuidString: $0) { found.append(id) }
         }
+        return found
     }
 
     /// Words as the index spells them.
@@ -204,14 +231,10 @@ final class Store {
 
     /// Words in the notes with this inside them, the most common first.
     func terms(containing word: String) throws -> [String] {
-        try queue.sync {
-            var found = [String]()
-            try execute("SELECT term FROM terms WHERE instr(term, ?) > 0 ORDER BY doc DESC LIMIT 100",
-                        text: Self.folded(word)) { stmt in
-                if let term = sqlite3_column_text(stmt, 0) { found.append(String(cString: term)) }
-            }
-            return found
-        }
+        var found = [String]()
+        try indexQuery("SELECT term FROM terms WHERE instr(term, ?) > 0 ORDER BY doc DESC LIMIT 100",
+                       Self.folded(word)) { found.append($0) }
+        return found
     }
 
     /// Words in the notes that this one may be a typo of. The first letter has to be right.
@@ -219,25 +242,22 @@ final class Store {
         let word = Self.folded(word)
         let allowed = word.count < 4 ? 0 : word.count < 8 ? 1 : 2
         guard allowed > 0, let first = word.first else { return [] }
-        return try queue.sync {
-            var found = [(typos: Int, term: String)]()
-            try execute("SELECT term FROM terms WHERE term >= ?1 AND term < ?1 || char(1114111) ORDER BY doc DESC",
-                        text: String(first)) { stmt in
-                guard let bytes = sqlite3_column_text(stmt, 0) else { return }
-                let term = String(cString: bytes)
-                guard abs(term.count - word.count) <= allowed else { return }
-                let count = typos(word, term)
-                if count <= allowed { found.append((count, term)) }
-            }
-            let least = found.map(\.typos).min()
-            return found.filter { $0.typos == least }.prefix(5).map(\.term)
+        var found = [(typos: Int, term: String)]()
+        try indexQuery("SELECT term FROM terms WHERE term >= ?1 AND term < ?1 || char(1114111) ORDER BY doc DESC",
+                       String(first)) { term in
+            guard abs(term.count - word.count) <= allowed else { return }
+            let count = typos(word, term)
+            // The word itself can be here when only notes left out by a tag have it.
+            if count > 0, count <= allowed { found.append((count, term)) }
         }
+        let least = found.map(\.typos).min()
+        return found.filter { $0.typos == least }.prefix(5).map(\.term)
     }
 
     deinit { sqlite3_close(db) }
 
     private var failure: StorageError {
-        StorageError(message: String(cString: sqlite3_errmsg(db)))
+        StorageError(message: String(cString: sqlite3_errmsg(db)), code: sqlite3_errcode(db))
     }
 
     private func execute(_ sql: String, note: Note? = nil, key: UUID? = nil, text: String? = nil, data: Data? = nil,
@@ -288,12 +308,12 @@ final class Store {
     /// Permanently deletes notes, all or none.
     func erase(_ notes: [Note]) throws {
         try queue.sync {
-            try transaction { for note in notes { try remove(note) } }
+            try saving { try transaction { for note in notes { try remove(note) } } }
         }
     }
 
-    func flush(_ note: Note) throws { try queue.sync { try write(note) } }
-    func flush(_ notes: [Note]) throws { try queue.sync { try transaction { for note in notes { try write(note) } } } }
+    func flush(_ note: Note) throws { try queue.sync { try saving { try write(note) } } }
+    func flush(_ notes: [Note]) throws { try queue.sync { try saving { try transaction { for note in notes { try write(note) } } } } }
 
     /// Images are written before any note refers to them, and never change.
     func saveImage(_ bytes: Data, as id: UUID) throws {
@@ -321,7 +341,7 @@ final class Store {
 
     func enqueue(_ note: Note, onFailure: @escaping (Error) -> Void) {
         queue.async {
-            do { try self.write(note) }
+            do { try self.saving { try self.write(note) } }
             catch { DispatchQueue.main.async { onFailure(error) } }
         }
     }
