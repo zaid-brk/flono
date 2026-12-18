@@ -1,6 +1,6 @@
 import AppKit
 
-final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDelegate {
+final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDelegate, NSMenuDelegate {
     static let defaultSize = CGSize(width: 400, height: 440)
     static let strip = CGSize(width: 240, height: 44)
     private static let inset: CGFloat = 24
@@ -292,13 +292,15 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         menu.addItem(item("New Tag\u{2026}", #selector(addTags)))
         tags.submenu = menu
         let history = NSMenuItem(title: "Earlier Versions", action: nil, keyEquivalent: "")
-        history.submenu = versionMenu()
+        history.submenu = NSMenu()
+        history.submenu?.delegate = self
         return [item(note.pinned ? "Unpin Note" : "Pin Note", #selector(togglePinned)), tags,
                 item(note.archived ? "Unarchive Note" : "Archive Note", #selector(toggleArchived)), history]
     }
 
-    private func versionMenu() -> NSMenu {
-        let menu = NSMenu()
+    /// Reads the versions only when their menu opens. A long history of drawings takes a moment.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
         let shown = current
         for version in (try? store.versions(of: note.id)) ?? [] where !version.reads(like: shown) {
             let item = menu.addItem(withTitle: version.modified.menuLabel, action: #selector(chooseVersion), keyEquivalent: "")
@@ -313,7 +315,6 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
             item.target = self
         }
         if menu.items.isEmpty { menu.addItem(withTitle: "None Yet", action: nil, keyEquivalent: "") }
-        return menu
     }
 
     @objc func chooseVersion(_ sender: NSMenuItem) {

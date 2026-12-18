@@ -105,12 +105,17 @@ final class HistoryTests: XCTestCase {
             try store.backUp(now: date.addingTimeInterval(3600))
         }
         XCTAssertEqual(store.listBackups().count, 31)
-        try Data("mine".utf8).write(to: store.backups.appending(path: "mine.txt"))
+        for name in ["mine.txt", "2001-1-1 1.1.1.sqlite"] {
+            try Data("mine".utf8).write(to: store.backups.appending(path: name))
+        }
         // After a long break the old ones go only once there is a new one.
         try store.backUp(now: noon.addingTimeInterval(300 * 86400))
         XCTAssertEqual(store.listBackups().count, 1)
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.backups.appending(path: "mine.txt").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: store.backups.appending(path: "unfinished").path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.backups.path).count, 3)
+        // One backup from a clock that ran ahead does not bring on a new one every hour.
+        for hour in 0..<3 { try store.backUp(now: noon.addingTimeInterval(200 * 86400 + Double(hour) * 3600)) }
+        XCTAssertEqual(store.listBackups().count, 2)
     }
 
     func testDamagedLibraryKeepsItsOldBackups() throws {
@@ -145,6 +150,24 @@ final class HistoryTests: XCTestCase {
         XCTAssertThrowsError(try fresh.prepare(backup))
         XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
         XCTAssertThrowsError(try fresh.prepare(folder.appending(path: "gone.sqlite")))
+    }
+
+    func testDamagedVersionDoesNotStopSaving() throws {
+        var note = Note(text: "a", saved: true, modified: start)
+        try store.flush(note)
+        try write(&note, "b", after: 200)
+        store = nil
+        try sqlite("UPDATE versions SET document = x'00'")
+        store = try Store(url: url)
+        try write(&note, "c", after: 400)
+        XCTAssertEqual(try store.load().first?.text, "c")
+        XCTAssertEqual(try texts(note), ["b"])
+        store = nil
+        try sqlite("DROP TABLE versions; CREATE TABLE versions(wrong)")
+        store = try? Store(url: url)
+        if store == nil { try sqlite("DROP TABLE versions"); store = try Store(url: url) }
+        try write(&note, "d", after: 900)
+        XCTAssertEqual(try store.load().first?.text, "d")
     }
 
     func testVersionLabelShowsWhatDiffers() {
@@ -189,6 +212,7 @@ final class HistoryTests: XCTestCase {
         // Typed a moment ago and not written yet.
         panel.editor.insertText(" all", replacementRange: NSRange(location: 5, length: 0))
         let menu = try XCTUnwrap(panel.filingItems().last?.submenu)
+        menu.delegate?.menuNeedsUpdate?(menu)
         let item = try XCTUnwrap(menu.items.last)
         XCTAssertTrue(item.title.hasPrefix(start.menuLabel) && item.title.hasSuffix("before"))
         panel.chooseVersion(item)
@@ -197,6 +221,58 @@ final class HistoryTests: XCTestCase {
         XCTAssertTrue(opened.isVisible)
         XCTAssertEqual(app.panels.filter { $0.note.id == note.id }.count, 1)
         XCTAssertTrue(try texts(note).contains("after all"))
+    }
+
+    @MainActor func testEditingAListWithAPictureInAPanelKeepsAVersion() throws {
+        let image = UUID()
+        try store.saveImage(Data("picture".utf8), as: image)
+        var note = Note(text: "\u{2022} item\nplain\n", saved: true, modified: start)
+        note.images = [Placed(id: image, frame: CGRect(x: 0, y: 40, width: 10, height: 10))]
+        try store.flush(note)
+        let app = try launch()
+        app.toggle()
+        app.open(note)
+        let panel = try XCTUnwrap(app.panels.last)
+        XCTAssertTrue(panel.flush())
+        XCTAssertEqual(try texts(note), [])
+        panel.editor.insertText("X", replacementRange: NSRange(location: note.text.utf16.count, length: 0))
+        XCTAssertTrue(panel.flush())
+        XCTAssertEqual(try texts(note), [note.text])
+        // A collapsed note takes a version too, and stays collapsed.
+        panel.toggleCollapsed()
+        panel.finishResize()
+        let menu = try XCTUnwrap(panel.filingItems().last?.submenu)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        panel.chooseVersion(try XCTUnwrap(menu.items.last))
+        let opened = try XCTUnwrap(app.panels.last)
+        XCTAssertEqual(opened.editor.string, note.text)
+        XCTAssertTrue(opened.note.collapsed)
+        XCTAssertEqual(opened.current.images.map(\.id), [image])
+    }
+
+    @MainActor func testRestoringOverADamagedLibraryKeepsUnsavedTyping() throws {
+        try store.flush(Note(text: "from the backup", saved: true))
+        try store.backUp(now: start)
+        let app = try launch()
+        app.toggle()
+        let panel = try XCTUnwrap(app.panels.first)
+        panel.editor.insertText("typed", replacementRange: NSRange(location: 0, length: 0))
+        panel.report = { _ in }
+        try sqlite("UPDATE notes SET document = x'00'", "CREATE TRIGGER broken BEFORE INSERT ON notes BEGIN SELECT RAISE(FAIL, 'no'); END")
+        XCTAssertThrowsError(try app.store.load())
+        app.confirmRestore = { _ in true }
+        let menu = NSMenu()
+        app.menuNeedsUpdate(menu)
+        XCTAssertNotNil(menu.item(withTitle: "Notes Could Not Be Read"))
+        var alerts = [String]()
+        app.alert = { alerts.append($0.localizedDescription) }
+        app.chooseBackup(try XCTUnwrap(menu.item(withTitle: "Restore Backup")?.submenu?.items.first))
+        XCTAssertEqual(alerts, ["The notes file was damaged. A copy of it is in the Backups folder."])
+        XCTAssertEqual(Set(try app.store.load().map(\.text)), ["from the backup", "typed"])
+        XCTAssertEqual(app.panels.map(\.editor.string), ["typed"])
+        let files = try FileManager.default.contentsOfDirectory(atPath: app.store.backups.path)
+        XCTAssertEqual(files.filter { $0.hasPrefix("Damaged") }.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "restoring.sqlite").path))
     }
 
     @MainActor func testRestoringABackupReplacesTheLibraryAndKeepsTheCurrentOne() throws {

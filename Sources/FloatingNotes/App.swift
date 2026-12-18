@@ -22,6 +22,7 @@ final class App: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
     }
+    var alert: (Error) -> Void = { NSAlert(error: $0).runModal() }
     var confirmRestore: (Date) -> Bool = { date in
         let alert = NSAlert()
         alert.messageText = "Go back to the backup from \(date.menuLabel)?"
@@ -93,6 +94,7 @@ final class App: NSObject, NSApplicationDelegate {
             store = try Store(url: root.appending(path: "notes.sqlite"))
             _ = try? deletedNotes()
             try? store.dropUnusedImages()
+            store.clearUnfinished()
             backUp()
             backupTimer = .scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.backUp() }
@@ -143,7 +145,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func show(_ error: Error) {
-        NSAlert(error: error).runModal()
+        alert(error)
         returnFocus()
     }
 
@@ -431,14 +433,23 @@ final class App: NSObject, NSApplicationDelegate {
     @objc func chooseBackup(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL,
               let date = store.listBackups().first(where: { $0.url == url })?.date,
-              panels.allSatisfy({ $0.flush() }), confirmRestore(date) else { return }
+              confirmRestore(date) else { return }
+        // Typing that a damaged library will not take goes into the restored one, as drafts.
+        var unsaved = panels.filter { !$0.flush() }.map(\.current)
         do {
             let copy = try store.prepare(url), library = store.url
-            try store.backUp(always: true)
+            defer { store.clearUnfinished() }
+            let healthy = try store.setAside()
             list.orderOut(nil)
             toast.dismiss()
             panels.forEach { $0.close() }
-            _ = try FileManager.default.replaceItemAt(library, withItemAt: copy)
+            do { _ = try FileManager.default.replaceItemAt(library, withItemAt: copy) } catch {
+                // Nothing was replaced, so bring back what was open.
+                show(error)
+                started = false
+                unsaved.forEach(open)
+                return toggle()
+            }
             do { store = try Store(url: library) } catch {
                 // The open file is the one just replaced. Anything written to it would be lost.
                 show(error)
@@ -447,7 +458,13 @@ final class App: NSObject, NSApplicationDelegate {
             NSApp.unhideWithoutActivation()
             // Opens the drafts of the restored library, as after a launch.
             started = false
+            for index in unsaved.indices {
+                unsaved[index].id = UUID()
+                unsaved[index].saved = false
+                try store.flush(unsaved[index])
+            }
             toggle()
+            if !healthy { show(StorageError(message: "The notes file was damaged. A copy of it is in the Backups folder.")) }
         } catch { show(error) }
     }
 
@@ -531,7 +548,10 @@ extension App: NSMenuDelegate {
             for note in try savedNotes().filter({ !$0.archived }).prefix(5) {
                 item(String(note.heading.prefix(40)), #selector(reopen)).representedObject = note
             }
-        } catch { show(error) }
+        } catch {
+            // An alert would stand in front of Restore Backup, which is just below.
+            menu.addItem(withTitle: "Notes Could Not Be Read", action: nil, keyEquivalent: "")
+        }
         _ = item("All Notes", #selector(showList), key: "k")
         _ = item("Archived", #selector(showArchived))
         _ = item("Recently Deleted", #selector(showDeleted))

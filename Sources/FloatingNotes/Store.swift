@@ -311,7 +311,8 @@ final class Store {
         if !note.saved && note.text.isEmpty && note.title.isEmpty && note.images.isEmpty && note.ink.isEmpty {
             try remove(note)
         } else {
-            try keepVersion(before: note)
+            // Damage to the history must not stop new typing from being saved.
+            try? keepVersion(before: note)
             try execute("INSERT OR REPLACE INTO notes VALUES (?, ?)", note: note,
                         data: JSONEncoder().encode(note))
         }
@@ -333,26 +334,35 @@ final class Store {
         return notes
     }
 
-    private static let history = "SELECT document FROM versions WHERE note = ? ORDER BY id DESC"
+    /// What was kept of a note, latest first. Leaves out versions that cannot be read.
+    private func history(_ id: UUID, latest: Bool = false) throws -> [Note] {
+        var found = [Note]()
+        try execute("SELECT document FROM versions WHERE note = ? ORDER BY id DESC" + (latest ? " LIMIT 1" : ""), key: id) { stmt in
+            guard let bytes = sqlite3_column_blob(stmt, 0) else { return }
+            let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
+            if let note = try? JSONDecoder().decode(Note.self, from: data) { found.append(note) }
+        }
+        return found
+    }
 
     /// Typing again after a minute's pause starts a new version, and so do ten minutes without one.
     private func keepVersion(before note: Note) throws {
         guard let old = try notes("SELECT document FROM notes WHERE id = ?", note.id).first,
               old.saved, !old.reads(like: note) else { return }
-        let last = try notes(Self.history + " LIMIT 1", note.id).first
+        let last = try history(note.id, latest: true).first
         guard note.modified.timeIntervalSince(old.modified) >= 60
             || last.map({ note.modified.timeIntervalSince($0.modified) >= 600 }) ?? true else { return }
-        try keep(old)
+        try keep(old, unlessIn: last.map { [$0] } ?? [])
     }
 
-    private func keep(_ note: Note) throws {
-        guard !note.isBlank, try !notes(Self.history, note.id).contains(where: note.reads) else { return }
+    private func keep(_ note: Note, unlessIn known: [Note]) throws {
+        guard !note.isBlank, !known.contains(where: note.reads) else { return }
         try execute("INSERT INTO versions(note, document) VALUES (?, ?)", note: note, data: JSONEncoder().encode(note))
     }
 
     /// What the note held before, newest first. Each has the date it was last edited.
     func versions(of id: UUID) throws -> [Note] {
-        try queue.sync { try notes(Self.history, id).sorted { $0.modified > $1.modified } }
+        try queue.sync { try history(id).sorted { $0.modified > $1.modified } }
     }
 
     /// Puts an old version back as a new edit. What the note holds now becomes a version itself.
@@ -360,7 +370,7 @@ final class Store {
         try queue.sync {
             guard var note = try notes("SELECT document FROM notes WHERE id = ?", version.id).first else { return nil }
             try saving {
-                try keep(note)
+                try keep(note, unlessIn: history(note.id))
                 (note.title, note.text, note.format) = (version.title, version.text, version.format)
                 (note.images, note.ink, note.cursor, note.scroll) = (version.images, version.ink, version.cursor, version.scroll)
                 note.modified = .now
@@ -389,7 +399,12 @@ final class Store {
     func listBackups() -> [(date: Date, url: URL)] {
         ((try? FileManager.default.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "sqlite" }
-            .compactMap { file in Self.stamp.date(from: file.deletingPathExtension().lastPathComponent).map { ($0, file) } }
+            .compactMap { file in
+                let name = file.deletingPathExtension().lastPathComponent
+                // Exactly the names given below. Any other file here is not ours to delete.
+                guard let date = Self.stamp.date(from: name), Self.stamp.string(from: date) == name else { return nil }
+                return (date, file)
+            }
             .sorted { $0.date > $1.date }
     }
 
@@ -403,11 +418,11 @@ final class Store {
     private let backupQueue = DispatchQueue(label: "notes.backup")
 
     private func copyLibrary(_ always: Bool, _ now: Date) throws {
-        if !always, let last = listBackups().first?.date, Calendar.current.isDate(last, inSameDayAs: now) { return }
+        if !always, listBackups().contains(where: { Calendar.current.isDate($0.date, inSameDayAs: now) }) { return }
         let files = FileManager.default
         try files.createDirectory(at: backups, withIntermediateDirectories: true)
         let part = backups.appending(path: "unfinished")
-        try? files.removeItem(at: part)
+        clear(part)
         // No write can run meanwhile, and nothing else opens this file, so a plain copy is consistent.
         // On the Mac's own disk the copy shares its storage with the original until either changes.
         try queue.sync { try files.copyItem(at: url, to: part) }
@@ -415,12 +430,34 @@ final class Store {
             try Store(url: part).check()
             try files.moveItem(at: part, to: backups.appending(path: Self.stamp.string(from: now) + ".sqlite"))
         } catch {
-            try? files.removeItem(at: part)
+            clear(part)
             throw error
         }
         for old in listBackups() where now.timeIntervalSince(old.date) > Double(Note.daysKept) * 86400 {
             try? files.removeItem(at: old.url)
         }
+    }
+
+    private func clear(_ file: URL) {
+        for end in ["", "-journal"] { try? FileManager.default.removeItem(atPath: file.path + end) }
+    }
+
+    private var restoring: URL { url.deletingLastPathComponent().appending(path: "restoring.sqlite") }
+
+    /// Takes away copies left when the app was killed halfway. Erased notes must not live on in them.
+    func clearUnfinished() {
+        clear(backups.appending(path: "unfinished"))
+        clear(restoring)
+    }
+
+    /// Backs up before a restore. A damaged library cannot pass the check, and that is when a restore is needed
+    /// most, so its file is put aside as it is. Returns false then. Nothing deletes that file.
+    func setAside(now: Date = .now) throws -> Bool {
+        if (try? backUp(always: true, now: now)) != nil { return true }
+        try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true)
+        let name = "Damaged " + Self.stamp.string(from: now) + ".sqlite"
+        try queue.sync { try FileManager.default.copyItem(at: url, to: backups.appending(path: name)) }
+        return false
     }
 
     /// Reads everything once. The search index is left out, since it can be built again.
@@ -439,13 +476,13 @@ final class Store {
 
     /// A checked copy of a backup next to the library, ready to take its place.
     func prepare(_ backup: URL) throws -> URL {
-        let copy = url.deletingLastPathComponent().appending(path: "restoring.sqlite")
-        try? FileManager.default.removeItem(at: copy)
+        let copy = restoring
+        clear(copy)
         do {
             try FileManager.default.copyItem(at: backup, to: copy)
             try Store(url: copy).check()
         } catch {
-            try? FileManager.default.removeItem(at: copy)
+            clear(copy)
             throw StorageError(message: "This backup cannot be read. Your notes have not changed.")
         }
         return copy
