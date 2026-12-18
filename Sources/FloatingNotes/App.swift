@@ -294,6 +294,11 @@ final class App: NSObject, NSApplicationDelegate {
         panel.knownTags = { [weak self] in (try? self?.savedNotes().flatMap(\.tags)) ?? [] }
         panel.openList = { [weak self] in self?.showList() }
         panel.openCheatSheet = { [weak self] in self?.toggleCheatSheet() }
+        panel.searchCheatSheet = { [weak self] in
+            guard let sheet = self?.cheatSheet, sheet.isVisible else { return false }
+            sheet.find()
+            return true
+        }
         panel.report = { [weak self] in self?.show($0) }
         panel.didClose = { [weak self, weak panel] in
             self?.previous = panel?.fullFrame
@@ -342,7 +347,9 @@ final class App: NSObject, NSApplicationDelegate {
             case .deleted: try deletedNotes()
             }
         } catch { return show(error) }
+        // A search in the cheat sheet has the keyboard only for a moment, so the note is still the one in use.
         let origin = panels.first { $0.isKeyWindow }
+            ?? (cheatSheet.isKeyWindow ? lastFocused.flatMap { $0.isVisible ? $0 : nil } : nil)
         let layout = placement
         let size = NotesList.fullSize(trash: trash)
         let around = origin?.settledFrame ?? layout.fallback
@@ -377,6 +384,13 @@ final class App: NSObject, NSApplicationDelegate {
                                    y: note.settledFrame.maxY - size.height)
         }
         tint(cheatSheet, background)
+        cheatSheet.done = { [weak self] in
+            guard let self else { return }
+            let visible = self.panels.filter(\.isVisible)
+            if let note = visible.first(where: { $0 === self.lastFocused }) ?? visible.last {
+                note.makeKeyAndOrderFront(nil)
+            } else { self.returnFocus() }
+        }
         cheatSheet.show(shortcut.binding, at: layout.fit(frame))
     }
 

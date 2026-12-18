@@ -1,9 +1,8 @@
 import AppKit
 
-/// Every shortcut in one place. Never takes the keyboard, so it can stay open next to a note while typing.
-final class CheatSheet: FloatingPanel {
-    override var canBecomeKey: Bool { false }
-
+/// Every shortcut in one place. It takes the keyboard only for searching, so it can stay open next to a note
+/// while typing.
+final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
     static let groups: [(String, [(String, String)])] = [
         ("Format as you type", [
             ("# and a space", "Heading"),
@@ -54,37 +53,34 @@ final class CheatSheet: FloatingPanel {
             ("", "Show or hide notes"),
             ("Services, New Flono Note", "Capture selected text"),
             ("\u{2318}/ in a note", "This cheat sheet"),
+            ("\u{2318}F while it is open", "Find a shortcut"),
         ]),
     ]
 
+    private static let top: CGFloat = 46
+
+    /// From the top down, so the list hangs from the top when it is short.
+    private final class Rows: NSView { override var isFlipped: Bool { true } }
+
     let closeButton = TabButton()
-    private let toggleKeys = CheatSheet.label("", .labelColor, .medium)
+    let filter = NSTextField()
+    /// The meanings shown, from the top.
+    private(set) var shown = [String]()
+    /// After the search or the sheet is closed, gives the keyboard back.
+    var done: (() -> Void)?
+    private var toggleKeys = ""
     /// Scrolls when the screen is too short for the whole sheet.
     private let scroll = NSScrollView()
-    private let list = NSView()
+    private let list = Rows()
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 400, height: 100))
         title = "Cheat Sheet"
-        var y: CGFloat = 18
-        func place(_ view: NSView, _ x: CGFloat, _ width: CGFloat) {
-            view.frame = CGRect(x: x, y: y, width: width, height: 18)
-            list.addSubview(view)
-        }
-        for (name, rows) in Self.groups.reversed() {
-            for (keys, meaning) in rows.reversed() {
-                let left = keys.isEmpty ? toggleKeys : Self.label(keys, .labelColor, .medium)
-                place(left, 20, 184)
-                place(Self.label(meaning, .labelColor, .regular), 208, 176)
-                y += 20
-            }
-            y += 3
-            place(Self.label(name, .secondaryLabelColor, .semibold), 20, 300)
-            y += 30
-        }
-        setContentSize(CGSize(width: 400, height: y - 2))
-        list.frame = surface.bounds
-        scroll.frame = surface.bounds
+        // Only a click in the search field takes the keyboard.
+        becomesKeyOnlyIfNeeded = true
+        fill()
+        setContentSize(CGSize(width: 400, height: Self.top + list.frame.height))
+        scroll.frame = CGRect(x: 0, y: 0, width: 400, height: frame.height - Self.top)
         scroll.autoresizingMask = [.width, .height]
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -92,16 +88,124 @@ final class CheatSheet: FloatingPanel {
         scroll.scrollerStyle = .overlay
         scroll.documentView = list
         surface.addSubview(scroll)
+        filter.isBordered = false
+        filter.drawsBackground = false
+        filter.focusRingType = .none
+        filter.font = .systemFont(ofSize: 15)
+        filter.textColor = .labelColor
+        filter.placeholderAttributedString = NSAttributedString(string: "Find a shortcut (\u{2318}F)", attributes: [
+            .font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.secondaryLabelColor])
+        filter.setAccessibilityLabel("Find a shortcut")
+        filter.cell?.usesSingleLineMode = true
+        filter.cell?.isScrollable = true
+        filter.delegate = self
+        filter.frame = CGRect(x: 18, y: frame.height - 33, width: frame.width - 66, height: 20)
+        filter.autoresizingMask = [.width, .minYMargin]
+        surface.addSubview(filter)
+        let line = NSBox(frame: CGRect(x: 0, y: frame.height - 45, width: frame.width, height: 1))
+        line.boxType = .separator
+        line.autoresizingMask = [.width, .minYMargin]
+        surface.addSubview(line)
         closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
             .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
         closeButton.isBordered = false
         closeButton.contentTintColor = .secondaryLabelColor
         closeButton.target = self
         closeButton.action = #selector(dismiss)
-        closeButton.frame = CGRect(x: frame.width - 36, y: frame.height - 36, width: 24, height: 24)
+        closeButton.frame = CGRect(x: frame.width - 36, y: frame.height - 35, width: 24, height: 24)
         closeButton.autoresizingMask = [.minXMargin, .minYMargin]
         surface.addSubview(closeButton)
         isMovableByWindowBackground = true
+    }
+
+    // MARK: Searching
+
+    /// Spells out the signs, so that typing command or cmd finds them.
+    private static func spelled(_ words: String) -> [String] {
+        var words = words.lowercased()
+        for (sign, name) in [("\u{2318}", "command cmd"), ("\u{21E7}", "shift"), ("\u{2191}", "up arrow"), ("\u{2193}", "down arrow")] {
+            words = words.replacingOccurrences(of: sign, with: " \(name) ")
+        }
+        // A row that says Esc is found by the whole word too.
+        return words.split { !$0.isLetter && !$0.isNumber }.map { $0 == "esc" ? "escape" : String($0) }
+    }
+
+    /// Every word typed has to start a word of the row or of its heading. Signs such as # are looked up as typed.
+    static func matches(_ query: String, _ row: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespaces), wanted = spelled(query)
+        if wanted.isEmpty { return query.isEmpty || row.contains(query) }
+        let words = spelled(row)
+        return wanted.allSatisfy { word in words.contains { $0.hasPrefix(word) } }
+    }
+
+    private func fill() {
+        list.subviews.forEach { $0.removeFromSuperview() }
+        shown = []
+        var y: CGFloat = 12
+        func place(_ words: String, _ color: NSColor, _ weight: NSFont.Weight, _ x: CGFloat, _ width: CGFloat) {
+            let label = Self.label(words, color, weight)
+            label.frame = CGRect(x: x, y: y, width: width, height: 18)
+            list.addSubview(label)
+        }
+        for (name, all) in Self.groups {
+            let rows = all.map { ($0.0.isEmpty ? toggleKeys : $0.0, $0.1) }
+                .filter { Self.matches(filter.stringValue, "\($0.0) \($0.1) \(name)") }
+            guard !rows.isEmpty else { continue }
+            place(name, .secondaryLabelColor, .semibold, 20, 300)
+            y += 23
+            for (keys, meaning) in rows {
+                place(keys, .labelColor, .medium, 20, 184)
+                place(meaning, .labelColor, .regular, 208, 176)
+                shown.append(meaning)
+                y += 20
+            }
+            y += 10
+        }
+        if shown.isEmpty { place("No matches", .secondaryLabelColor, .regular, 20, 300) }
+        list.setFrameSize(CGSize(width: 400, height: shown.isEmpty ? 40 : y + 4))
+        list.scroll(.zero)
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        fill()
+        NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [
+            .announcement: shown.count == 1 ? "1 shortcut" : "\(shown.count) shortcuts",
+            .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    func find() {
+        makeKeyAndOrderFront(nil)
+        makeFirstResponder(filter)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(cancelOperation) else { return false }
+        stopSearching()
+        return true
+    }
+
+    /// The sheet stays open with every row, next to the note.
+    private func stopSearching() {
+        makeFirstResponder(nil)
+        filter.stringValue = ""
+        fill()
+        done?()
+        // With no note to go back to, only leaving the screen for a moment lets go of the keyboard.
+        if isKeyWindow {
+            orderOut(nil)
+            orderFrontRegardless()
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
+            switch event.charactersIgnoringModifiers {
+            case "f": find(); return true
+            case "w", "/": dismiss(); return true
+            default: break
+            }
+        }
+        return performEdit(event) || super.performKeyEquivalent(with: event)
     }
 
     private static func label(_ words: String, _ color: NSColor, _ weight: NSFont.Weight) -> NSTextField {
@@ -112,11 +216,16 @@ final class CheatSheet: FloatingPanel {
     }
 
     func show(_ binding: Binding, at frame: CGRect) {
-        toggleKeys.stringValue = binding == .off ? "Menu bar icon" : binding.rawValue
+        toggleKeys = binding == .off ? "Menu bar icon" : binding.rawValue
+        filter.stringValue = ""
+        fill()
         setFrame(frame, display: true)
-        list.scrollToVisible(CGRect(x: 0, y: list.bounds.maxY - 1, width: 1, height: 1))
         orderFrontRegardless()
     }
 
-    @objc func dismiss() { orderOut(nil) }
+    @objc func dismiss() {
+        let searching = isKeyWindow
+        orderOut(nil)
+        if searching { done?() }
+    }
 }
