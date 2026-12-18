@@ -67,6 +67,8 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         return (held.subtracting(wanted).sorted(), next.filter { !held.contains($0.id) })
     }
 
+    func settle() async { await work?.value }
+
     func match(_ due: [Due]) {
         // One at a time, or an older list could bring back what a newer one has cancelled.
         work = Task { [center, work] in

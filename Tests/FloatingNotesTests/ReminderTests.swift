@@ -162,6 +162,55 @@ final class ReminderTests: XCTestCase {
         XCTAssertTrue(panel.bell.isHidden)
     }
 
+    func testPickerGoesAwayWithItsNote() throws {
+        let note = shopping()
+        try store.flush(note)
+        let app = try launch()
+        app.openReminder(note.id, item: nil)
+        let panel = try XCTUnwrap(app.panels.first)
+        panel.remindMe(panel.filingItems()[2])
+        XCTAssertTrue(app.picker.isVisible)
+        app.toggle()
+        XCTAssertFalse(app.picker.isVisible)
+        app.toggle()
+        panel.remindMe(panel.filingItems()[2])
+        panel.deleteNote()
+        XCTAssertFalse(app.picker.isVisible)
+        XCTAssertEqual(try store.due(), [])
+        app.toast.dismiss()
+    }
+
+    func testBellLineStaysClearOfTheListButton() throws {
+        let note = shopping()
+        try store.flush(note)
+        let app = try launch()
+        app.openReminder(note.id, item: nil)
+        let panel = try XCTUnwrap(app.panels.first)
+        for width in [400.0, 250, 600] {
+            panel.setFrame(CGRect(origin: panel.frame.origin, size: CGSize(width: width, height: 440)), display: true)
+            XCTAssertLessThan(panel.bell.frame.maxX, panel.listButton.frame.minX)
+            XCTAssertGreaterThan(panel.bell.frame.width, 100)
+        }
+    }
+
+    func testRestoringABackupBringsInItsReminders() throws {
+        try store.flush(shopping())
+        try store.backUp(now: Date(timeIntervalSinceNow: -86400))
+        try store.erase(store.load())
+        let app = try launch()
+        app.alert = { XCTFail($0.localizedDescription) }
+        app.confirmRestore = { _ in true }
+        func wait() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.5)) }
+        wait()
+        XCTAssertNil(app.nextDue)
+        let menu = NSMenu()
+        app.menuNeedsUpdate(menu)
+        app.chooseBackup(try XCTUnwrap(menu.item(withTitle: "Restore Backup")?.submenu?.items.last))
+        wait()
+        XCTAssertEqual(try XCTUnwrap(app.nextDue?.fireDate.timeIntervalSince(soon)), 0.5, accuracy: 0.1)
+        app.nextDue?.invalidate()
+    }
+
     func testPickerRefusesThePastAndCombinesDayAndTime() throws {
         let picker = ReminderPicker(), calendar = Calendar.current
         defer { picker.orderOut(nil) }

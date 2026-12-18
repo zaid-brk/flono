@@ -298,6 +298,8 @@ final class Editor: NSTextView, NSTextStorageDelegate {
 
     override func didChangeText() {
         restyle()
+        // A bell moves with the end of its line, past the part the text system redraws.
+        if !reminded.isEmpty { needsDisplay = true }
         super.didChangeText()
     }
 
@@ -392,6 +394,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         guard let layoutManager, let textContainer, storage.length > 0 else { return }
         let glyphs = layoutManager.glyphRange(forBoundingRect: dirtyRect, in: textContainer)
         for line in lines(in: layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)) {
+            if mark(in: line) == .open { drawBell(after: line) }
             guard let box = place(of: line), box.intersects(dirtyRect) else { continue }
             let done = mark(in: line) == .done
             if mark(in: line) == .bullet {
@@ -399,7 +402,6 @@ final class Editor: NSTextView, NSTextStorageDelegate {
                 NSBezierPath(ovalIn: box.insetBy(dx: 5, dy: 5)).fill()
                 continue
             }
-            if !done { drawBell(after: line) }
             let colors: [NSColor] = done ? [.textBackgroundColor, accent.color] : [.secondaryLabelColor]
             NSImage(systemSymbolName: done ? "checkmark.square.fill" : "square", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 14, weight: .regular).applying(.init(paletteColors: colors)))?

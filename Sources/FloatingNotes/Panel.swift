@@ -168,6 +168,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         bell.image = NSImage(systemSymbolName: "bell.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
         bell.imagePosition = .imageLeading
+        bell.lineBreakMode = .byTruncatingTail
         bell.autoresizingMask = [.maxXMargin, .minYMargin]
         surface.addSubview(bell)
         closeButton.autoresizingMask = [.minYMargin]
@@ -328,9 +329,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         bell.contentTintColor = late ? .labelColor : .secondaryLabelColor
         bell.toolTip = next?.words
         bell.setAccessibilityLabel(next.map { "Reminder, \($0.words)," + bell.title })
-        bell.sizeToFit()
         let top = surface.bounds.height
-        bell.frame = CGRect(x: 44, y: top - 36, width: max(0, min(bell.frame.width, listButton.frame.minX - 48)), height: 24)
+        placeBell()
         bell.isHidden = note.collapsed || next == nil
         stripDue.stringValue = next?.date.shortLabel() ?? ""
         stripDue.sizeToFit()
@@ -338,6 +338,15 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         stripDue.setFrameOrigin(CGPoint(x: end - stripDue.frame.width, y: top - 29))
         stripLabel.frame.size.width = (next == nil ? end : stripDue.frame.minX - 8) - stripLabel.frame.minX
     }
+
+    /// Ends before the list button, however narrow the note is.
+    private func placeBell() {
+        bell.sizeToFit()
+        bell.frame = CGRect(x: 44, y: surface.bounds.height - 36,
+                            width: max(0, min(bell.frame.width, listButton.frame.minX - 48)), height: 24)
+    }
+
+    func windowDidResize(_ notification: Notification) { placeBell() }
 
     /// Opens at an item and points it out, if it is still there.
     func jump(toItem item: UUID) {

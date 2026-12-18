@@ -6,7 +6,11 @@ final class App: NSObject, NSApplicationDelegate {
     let shortcut = Shortcut()
     var status: NSStatusItem!
     var store: Store! {
-        didSet { store?.didWrite = { [weak self] in DispatchQueue.main.async { self?.remindersChanged() } } }
+        didSet {
+            store?.didWrite = { [weak self] in DispatchQueue.main.async { self?.remindersChanged() } }
+            // At launch, and when a backup brings in other reminders.
+            remindersChanged()
+        }
     }
     var panels = [Panel]()
     weak var lastFocused: Panel?
@@ -113,7 +117,6 @@ final class App: NSObject, NSApplicationDelegate {
             try? store.dropUnusedImages()
             store.clearUnfinished()
             backUp()
-            matchReminders()
             backupTimer = .scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.backUp(); self?.matchReminders() }
             }
@@ -170,6 +173,7 @@ final class App: NSObject, NSApplicationDelegate {
     @objc func toggle() {
         list.orderOut(nil)
         cheatSheet.dismiss()
+        picker.orderOut(nil)
         if panels.contains(where: { $0.isVisible }) {
             guard panels.allSatisfy({ $0.flush() }) else { return }
             // NSApp.orderedWindows leaves out panels.
@@ -293,6 +297,7 @@ final class App: NSObject, NSApplicationDelegate {
         panel.report = { [weak self] in self?.show($0) }
         panel.didClose = { [weak self, weak panel] in
             self?.previous = panel?.fullFrame
+            self?.picker.orderOut(nil)
             if self?.lastFocused === panel { self?.lastFocused = nil }
             self?.panels.removeAll { $0 === panel }
             self?.returnFocus()
@@ -427,14 +432,17 @@ final class App: NSObject, NSApplicationDelegate {
     // MARK: Reminders
 
     private var matching: Timer?
-    private var nextDue: Timer?
+    private(set) var nextDue: Timer?
 
     /// Typing writes several times a second, and once a second is enough here.
     private func remindersChanged() {
         guard matching?.isValid != true else { return }
-        matching = .scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+        let timer = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.matchReminders() }
         }
+        // Also while a menu is open.
+        RunLoop.main.add(timer, forMode: .common)
+        matching = timer
     }
 
     /// Brings the alerts and the open notes in step with what is stored. If the notes cannot be read, the
@@ -598,7 +606,14 @@ final class App: NSObject, NSApplicationDelegate {
         if let frame = lastFocused?.fullFrame ?? panels.last?.fullFrame { previous = frame }
         guard panels.allSatisfy({ $0.flush() }) else { return .terminateCancel }
         cleanSmokeFixture()
-        return .terminateNow
+        guard let alerts, let due = try? store.due() else { return .terminateNow }
+        // A reminder set just now must reach macOS first. An unanswered permission question must not block quitting.
+        alerts.match(due)
+        var waiting = true
+        let quit = { if waiting { waiting = false; sender.reply(toApplicationShouldTerminate: true) } }
+        Task { await alerts.settle(); quit() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: quit)
+        return .terminateLater
     }
 }
 
