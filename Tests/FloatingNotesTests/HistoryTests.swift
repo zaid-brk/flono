@@ -163,9 +163,8 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(try store.load().first?.text, "c")
         XCTAssertEqual(try texts(note), ["b"])
         store = nil
-        try sqlite("DROP TABLE versions; CREATE TABLE versions(wrong)")
-        store = try? Store(url: url)
-        if store == nil { try sqlite("DROP TABLE versions"); store = try Store(url: url) }
+        try sqlite("CREATE TRIGGER broken BEFORE INSERT ON versions BEGIN SELECT RAISE(FAIL, 'no'); END")
+        store = try Store(url: url)
         try write(&note, "d", after: 900)
         XCTAssertEqual(try store.load().first?.text, "d")
     }
@@ -251,28 +250,84 @@ final class HistoryTests: XCTestCase {
     }
 
     @MainActor func testRestoringOverADamagedLibraryKeepsUnsavedTyping() throws {
-        try store.flush(Note(text: "from the backup", saved: true))
+        let same = Note(text: "unchanged", saved: true), draft = Note(text: "unchanged draft")
+        var edited = Note(text: "old", saved: true)
+        for note in [same, draft, edited] { try store.flush(note) }
         try store.backUp(now: start)
+        let image = UUID()
+        try store.saveImage(Data("picture".utf8), as: image)
+        edited.images = [Placed(id: image, frame: CGRect(x: 0, y: 0, width: 10, height: 10))]
         let app = try launch()
+        var alerts = [String]()
+        app.alert = { alerts.append($0.localizedDescription) }
         app.toggle()
-        let panel = try XCTUnwrap(app.panels.first)
-        panel.editor.insertText("typed", replacementRange: NSRange(location: 0, length: 0))
-        panel.report = { _ in }
-        try sqlite("UPDATE notes SET document = x'00'", "CREATE TRIGGER broken BEFORE INSERT ON notes BEGIN SELECT RAISE(FAIL, 'no'); END")
-        XCTAssertThrowsError(try app.store.load())
-        app.confirmRestore = { _ in true }
+        app.open(same)
+        app.open(edited)
+        try XCTUnwrap(app.panels.last).editor.insertText("typed and ", replacementRange: NSRange(location: 0, length: 0))
+        try sqlite("UPDATE notes SET document = x'00'",
+                   "CREATE TRIGGER broken BEFORE INSERT ON notes BEGIN SELECT RAISE(FAIL, 'no'); END")
         let menu = NSMenu()
         app.menuNeedsUpdate(menu)
         XCTAssertNotNil(menu.item(withTitle: "Notes Could Not Be Read"))
-        var alerts = [String]()
-        app.alert = { alerts.append($0.localizedDescription) }
+        app.confirmRestore = { _ in true }
+        let old = try XCTUnwrap(app.store)
         app.chooseBackup(try XCTUnwrap(menu.item(withTitle: "Restore Backup")?.submenu?.items.first))
-        XCTAssertEqual(alerts, ["The notes file was damaged. A copy of it is in the Backups folder."])
-        XCTAssertEqual(Set(try app.store.load().map(\.text)), ["from the backup", "typed"])
-        XCTAssertEqual(app.panels.map(\.editor.string), ["typed"])
+        XCTAssertEqual(alerts.last, "The notes you had could not be checked. Their file is in the Backups folder.")
+        let notes = try app.store.load()
+        XCTAssertEqual(notes.map(\.text).sorted(), ["old", "typed and old", "unchanged", "unchanged draft"])
+        XCTAssertEqual(try app.store.image(image), Data("picture".utf8))
+        XCTAssertEqual(Set(app.panels.map(\.editor.string)), ["typed and old", "unchanged draft"])
         let files = try FileManager.default.contentsOfDirectory(atPath: app.store.backups.path)
-        XCTAssertEqual(files.filter { $0.hasPrefix("Damaged") }.count, 1)
+        XCTAssertEqual(files.filter { $0.hasPrefix("Set Aside") }.count, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "restoring.sqlite").path))
+        // The replaced store must never write next to the restored file.
+        XCTAssertThrowsError(try old.flush(Note(text: "late", saved: true)))
+    }
+
+    @MainActor func testFailedRestoreChangesNothing() throws {
+        try store.flush(Note(text: "from the backup", saved: true))
+        try store.backUp(now: start)
+        try store.flush(Note(text: "since", saved: true))
+        let app = try launch()
+        var alerts = 0
+        app.alert = { _ in alerts += 1 }
+        app.confirmRestore = { _ in true }
+        app.toggle()
+        let panel = try XCTUnwrap(app.panels.first)
+        panel.editor.insertText("typing", replacementRange: NSRange(location: 0, length: 0))
+        let menu = NSMenu()
+        app.menuNeedsUpdate(menu)
+        let item = try XCTUnwrap(menu.item(withTitle: "Restore Backup")?.submenu?.items.first)
+        try Data("not a database".utf8).write(to: XCTUnwrap(item.representedObject as? URL))
+        app.chooseBackup(item)
+        XCTAssertEqual(alerts, 1)
+        XCTAssertTrue(app.panels.first === panel && panel.isVisible)
+        XCTAssertEqual(Set(try app.store.load().map(\.text)), ["from the backup", "since", "typing"])
+    }
+
+    func testTradingTakesTheJournalAlongAndCanBeUndone() throws {
+        try store.flush(Note(text: "backup", saved: true))
+        try store.backUp()
+        try store.flush(Note(text: "since", saved: true))
+        let copy = try store.prepare(XCTUnwrap(store.listBackups().first).url)
+        let mine = url.path + "-journal", other = copy.path + "-journal"
+        try Data("mine".utf8).write(to: URL(filePath: mine))
+        try store.trade(with: copy)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mine))
+        XCTAssertEqual(try String(contentsOfFile: other, encoding: .utf8), "mine")
+        XCTAssertEqual(try Store(url: url).load().map(\.text), ["backup"])
+        XCTAssertThrowsError(try store.load())
+        try store.trade(with: copy)
+        XCTAssertEqual(try String(contentsOfFile: mine, encoding: .utf8), "mine")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: other))
+        try FileManager.default.removeItem(atPath: mine)
+        XCTAssertEqual(try store.load().count, 2)
+        try store.flush(Note(text: "later", saved: true))
+        XCTAssertEqual(try Store(url: url).load().count, 3)
+        // Without a copy there is nothing to trade with, and the library stays in use.
+        store.clearUnfinished()
+        XCTAssertThrowsError(try store.trade(with: copy))
+        XCTAssertEqual(try store.load().count, 3)
     }
 
     @MainActor func testRestoringABackupReplacesTheLibraryAndKeepsTheCurrentOne() throws {

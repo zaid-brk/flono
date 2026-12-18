@@ -434,37 +434,30 @@ final class App: NSObject, NSApplicationDelegate {
         guard let url = sender.representedObject as? URL,
               let date = store.listBackups().first(where: { $0.url == url })?.date,
               confirmRestore(date) else { return }
-        // Typing that a damaged library will not take goes into the restored one, as drafts.
-        var unsaved = panels.filter { !$0.flush() }.map(\.current)
+        // Typing that the library will not take, as when it is damaged, goes into the restored one as drafts.
+        let unsaved = panels.filter { !$0.flush() }.map(\.current), old = store!, library = old.url
         do {
-            let copy = try store.prepare(url), library = store.url
-            defer { store.clearUnfinished() }
-            let healthy = try store.setAside()
+            let copy = try old.prepare(url)
+            defer { old.clearUnfinished() }
+            try old.carry(unsaved, into: copy)
+            let checked = (try? old.backUp(always: true)) != nil
+            // Notes close only once the restored library is open. Until then everything can go back.
+            try old.trade(with: copy)
+            do { store = try Store(url: library) } catch {
+                try old.trade(with: copy)
+                throw error
+            }
             list.orderOut(nil)
             toast.dismiss()
             panels.forEach { $0.close() }
-            do { _ = try FileManager.default.replaceItemAt(library, withItemAt: copy) } catch {
-                // Nothing was replaced, so bring back what was open.
-                show(error)
-                started = false
-                unsaved.forEach(open)
-                return toggle()
-            }
-            do { store = try Store(url: library) } catch {
-                // The open file is the one just replaced. Anything written to it would be lost.
-                show(error)
-                return NSApp.terminate(nil)
-            }
+            if !checked { try? old.setAside(copy) }
             NSApp.unhideWithoutActivation()
             // Opens the drafts of the restored library, as after a launch.
             started = false
-            for index in unsaved.indices {
-                unsaved[index].id = UUID()
-                unsaved[index].saved = false
-                try store.flush(unsaved[index])
-            }
             toggle()
-            if !healthy { show(StorageError(message: "The notes file was damaged. A copy of it is in the Backups folder.")) }
+            if !checked {
+                show(StorageError(message: "The notes you had could not be checked. Their file is in the Backups folder."))
+            }
         } catch { show(error) }
     }
 
