@@ -1,4 +1,5 @@
 import AppKit
+import SQLite3
 import XCTest
 @testable import FloatingNotes
 
@@ -146,9 +147,22 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(try store.load(), [])
     }
 
-    /// Damage that SQLite reports as a plain error. An index with unreadable settings cannot be dropped.
+    func testBusyDatabaseKeepsTheIndex() throws {
+        let note = try add("Kept", "persimmon")
+        var other: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &other), SQLITE_OK)
+        defer { sqlite3_close(other) }
+        XCTAssertEqual(sqlite3_exec(other, "BEGIN IMMEDIATE", nil, nil, nil), SQLITE_OK)
+        XCTAssertThrowsError(try store.flush(note))
+        XCTAssertEqual(sqlite3_exec(other, "COMMIT", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(try store.search([["persimmon"]]), [note.id])
+        try store.flush(note)
+    }
+
+    /// Damage that SQLite reports as something other than corruption. An index with unreadable settings cannot be dropped.
     func testBrokenIndexPartsDoNotStopSaving() throws {
         for (damage, rebuilt) in [("DROP TABLE words_content", true), ("DROP TABLE words", true),
+                                  ("UPDATE words_data SET block = x'' WHERE id = 10", true),
                                   ("DELETE FROM words_config", false), ("DROP TABLE words_config", false)] {
             var note = try add("Kept", "persimmon")
             let gone = try add("Gone", "quince")

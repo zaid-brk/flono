@@ -134,8 +134,9 @@ final class Store {
     /// It only repeats what the notes hold: drop it, try again, and let the next launch build a new one.
     private func saving(_ work: () throws -> Void) throws {
         do { try work() } catch let error as StorageError where hasIndex
-            // A missing or unreadable part of the index is a plain error, not corruption.
-            && [SQLITE_CORRUPT, SQLITE_ERROR].contains(error.code) {
+            // Damage shows up under many codes. These say the disk or another process is at fault, not the index.
+            && ![SQLITE_BUSY, SQLITE_LOCKED, SQLITE_FULL, SQLITE_IOERR, SQLITE_READONLY, SQLITE_NOMEM,
+                 SQLITE_CANTOPEN, SQLITE_PERM].contains(error.code) {
             try transaction {
                 for name in ["replace", "add", "remove"] { try execute("DROP TRIGGER IF EXISTS words_\(name)") }
                 try execute("PRAGMA user_version = 1")
