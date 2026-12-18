@@ -484,31 +484,41 @@ final class Store {
 
     /// The library and a copy from `prepare` trade places in one step. Doing it again undoes it.
     func trade(with copy: URL) throws {
-        func move(_ from: String, _ to: String) { _ = rename(from, to) }
         // A failed write, as on a full disk, can leave a journal. It belongs to the file it was written for.
-        let mine = url.path + "-journal", other = copy.path + "-journal"
-        func tradeJournals() { move(mine, mine + ".part"); move(other, mine); move(mine + ".part", other) }
+        let mine = url.path + "-journal", other = copy.path + "-journal", between = mine + ".part"
         try queue.sync {
             let wasOpen = !retired
             if wasOpen { sqlite3_close(db) }
             retired = true
-            tradeJournals()
-            guard renamex_np(copy.path, url.path, UInt32(RENAME_SWAP)) == 0 else {
-                let reason = errno
-                tradeJournals()
+            var moved = [(String, String)]()
+            do {
+                for (from, to) in [(mine, between), (other, mine), (between, other)] {
+                    if rename(from, to) == 0 { moved.append((from, to)) } else if errno != ENOENT { throw Self.notInPlace(errno) }
+                }
+                guard renamex_np(copy.path, url.path, UInt32(RENAME_SWAP)) == 0 else { throw Self.notInPlace(errno) }
+            } catch {
+                for (from, to) in moved.reversed() { _ = rename(to, from) }
                 if wasOpen { try reopen() }
-                throw StorageError(message: "The backup could not be put in place. \(String(cString: strerror(reason))).")
+                throw error
             }
             if !wasOpen { try reopen() }
         }
     }
 
-    /// Keeps the traded file when it could not be backed up in the usual way. Nothing deletes it.
-    func setAside(_ copy: URL, now: Date = .now) throws {
-        try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true)
+    private static func notInPlace(_ reason: Int32) -> StorageError {
+        StorageError(message: "The backup could not be put in place. \(String(cString: strerror(reason))).")
+    }
+
+    /// Keeps the library as it is when it cannot be backed up in the usual way. Nothing deletes this copy.
+    func setAside(now: Date = .now) throws {
+        let files = FileManager.default
+        try files.createDirectory(at: backups, withIntermediateDirectories: true)
         let file = backups.appending(path: "Set Aside " + Self.stamp.string(from: now) + ".sqlite")
-        try FileManager.default.moveItem(at: copy, to: file)
-        _ = rename(copy.path + "-journal", file.path + "-journal")
+        try queue.sync {
+            try files.copyItem(at: url, to: file)
+            let journal = url.path + "-journal"
+            if files.fileExists(atPath: journal) { try files.copyItem(atPath: journal, toPath: file.path + "-journal") }
+        }
     }
 
     /// Reads everything once. The search index is left out, since it can be built again.

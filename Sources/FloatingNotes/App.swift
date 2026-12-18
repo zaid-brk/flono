@@ -441,6 +441,8 @@ final class App: NSObject, NSApplicationDelegate {
             defer { old.clearUnfinished() }
             try old.carry(unsaved, into: copy)
             let checked = (try? old.backUp(always: true)) != nil
+            // Without either copy the restore stops here, as the traded file is deleted at the end.
+            if !checked { try old.setAside() }
             // Notes close only once the restored library is open. Until then everything can go back.
             try old.trade(with: copy)
             do { store = try Store(url: library) } catch {
@@ -450,7 +452,6 @@ final class App: NSObject, NSApplicationDelegate {
             list.orderOut(nil)
             toast.dismiss()
             panels.forEach { $0.close() }
-            if !checked { try? old.setAside(copy) }
             NSApp.unhideWithoutActivation()
             // Opens the drafts of the restored library, as after a launch.
             started = false

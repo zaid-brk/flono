@@ -305,6 +305,24 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(Set(try app.store.load().map(\.text)), ["from the backup", "since", "typing"])
     }
 
+    @MainActor func testRestoreStopsWhenTheCurrentNotesCannotBeKept() throws {
+        try store.flush(Note(text: "from the backup", saved: true))
+        try store.backUp(now: start)
+        try store.flush(Note(text: "since", saved: true))
+        let app = try launch()
+        var alerts = 0
+        app.alert = { _ in alerts += 1 }
+        app.confirmRestore = { _ in true }
+        let menu = NSMenu()
+        app.menuNeedsUpdate(menu)
+        let path = app.store.backups.path
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+        app.chooseBackup(try XCTUnwrap(menu.item(withTitle: "Restore Backup")?.submenu?.items.first))
+        XCTAssertEqual(alerts, 1)
+        XCTAssertTrue(try app.store.load().contains { $0.text == "since" })
+    }
+
     func testTradingTakesTheJournalAlongAndCanBeUndone() throws {
         try store.flush(Note(text: "backup", saved: true))
         try store.backUp()
@@ -324,6 +342,13 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(try store.load().count, 2)
         try store.flush(Note(text: "later", saved: true))
         XCTAssertEqual(try Store(url: url).load().count, 3)
+        // A copy put aside takes the journal along and is not one of the backups to rotate.
+        try Data("mine".utf8).write(to: URL(filePath: mine))
+        try store.setAside(now: start)
+        try FileManager.default.removeItem(atPath: mine)
+        let names = try FileManager.default.contentsOfDirectory(atPath: store.backups.path)
+        XCTAssertEqual(names.filter { $0.hasPrefix("Set Aside") }.count, 2)
+        XCTAssertEqual(store.listBackups().count, 1)
         // Without a copy there is nothing to trade with, and the library stays in use.
         store.clearUnfinished()
         XCTAssertThrowsError(try store.trade(with: copy))
