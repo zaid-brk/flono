@@ -527,7 +527,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         value.images = editor.placed
         value.ink = editor.ink.strokes
         value.cursor = editor.selectedRange().location
-        value.scroll = scroll.contentView.bounds.minY
+        // An open find bar makes the top of the page negative.
+        value.scroll = max(0, scroll.contentView.bounds.minY)
         return value
     }
 

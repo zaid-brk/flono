@@ -156,6 +156,22 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(panel.editor.selectedRange().location, 1006)
     }
 
+    /// The find bar pushes the top of the page down, to a negative scroll position.
+    @MainActor func testFindBarCoversNothingAndIsNotSavedAsScrolling() throws {
+        let note = try add("Top", String(repeating: "line\n", count: 80))
+        let panel = Panel(note, store: store, frame: CGRect(x: 0, y: 0, width: 400, height: 440))
+        let sender = NSMenuItem(), clip = try XCTUnwrap(panel.editor.superview as? NSClipView)
+        sender.tag = NSTextFinder.Action.showFindInterface.rawValue
+        panel.editor.performTextFinderAction(sender)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let bar = clip.contentInsets.top
+        XCTAssertGreaterThan(bar, 0)
+        clip.scroll(to: CGPoint(x: 0, y: -bar))
+        panel.editor.insertText("new\n", replacementRange: NSRange(location: 25, length: 0))
+        XCTAssertEqual(clip.bounds.minY, -bar)
+        XCTAssertEqual(panel.current.scroll, 0)
+    }
+
     /// The target is 100 ms from a change to the first results.
     func testTenThousandNotes() throws {
         let words = try String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8).split(separator: "\n")
