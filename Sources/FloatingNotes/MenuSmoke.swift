@@ -1,4 +1,3 @@
-#if DEBUG
 import AppKit
 
 extension App {
@@ -37,4 +36,3 @@ extension App {
               panel.editor.string == "A" else { exit(8) }
     }
 }
-#endif

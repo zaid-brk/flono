@@ -70,13 +70,13 @@ final class Reader {
         let asked = Asked(query)
         guard !asked.terms.isEmpty, !isPreparing else { return [] }
         let parts = kept.parts(of: notes)
-        return rank(asked, parts, kept.vocabulary, limit)
+        return rank(asked, parts, &kept.vocabulary, limit)
     }
 }
 
 private struct Kept {
     var pages = [UUID: (page: Page, parts: Parts)]()
-    private(set) var vocabulary = Vocabulary()
+    var vocabulary = Vocabulary()
 
     mutating func parts(of notes: [(id: UUID, page: Page)]) -> [Parts] {
         notes.map { id, page in
@@ -92,24 +92,30 @@ private struct Kept {
 private struct Vocabulary {
     private(set) var words = [String]()
     private var numbers = [String: Int]()
+    /// For the last words asked for. Typing goes on with the last one, and the others stay the same.
+    private var compared = [String: [Double]]()
 
     mutating func number(_ word: String) -> Int {
         if let number = numbers[word] { return number }
         numbers[word] = words.count
         words.append(word)
+        compared = [:]
         return words.count - 1
     }
 
     func known(_ word: String) -> Int? { numbers[word] }
 
-    func strengths(_ term: String) -> [Double] {
-        let isKnown = numbers[term] != nil
-        return words.map { strength(term, word: $0, isKnown: isKnown) }
+    mutating func strengths(_ term: String) -> [Double] {
+        if let known = compared[term] { return known }
+        let isKnown = numbers[term] != nil, all = words.map { strength(term, word: $0, isKnown: isKnown) }
+        if compared.count >= 20 { compared = [:] }
+        compared[term] = all
+        return all
     }
 }
 
-private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ limit: Int) -> [Fact] {
-    let tables = asked.terms.map(vocabulary.strengths), codes = vocabulary.strengths("code")
+private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabulary, _ limit: Int) -> [Fact] {
+    let tables = asked.terms.map { vocabulary.strengths($0) }, codes = vocabulary.strengths("code")
     func meets(_ term: Int, _ words: [Int]) -> Double { words.reduce(0) { max($0, tables[term][$1]) } }
     func isSaid(_ term: Int, _ words: [Int]) -> Bool { words.contains { tables[term][$0] > 0 } }
     func terms(_ words: [Int]) -> Set<Int> { Set(tables.indices.filter { isSaid($0, words) }) }
