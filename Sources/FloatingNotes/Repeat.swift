@@ -28,7 +28,8 @@ struct Repeat: Codable, Equatable {
 
     var unit: Unit
     var every = 1
-    /// For weeks, numbered as in Calendar. Without any, the weekday of the start.
+    /// For weeks, numbered as in Calendar. Without any, the weekday of the start. For months, a later day than the
+    /// start has, such as the 31st for a start on February 28.
     var days = [Int]()
     /// Rounds are counted from here, so a monthly one from the 31st returns to the 31st after a short month.
     var start: Date
@@ -62,7 +63,12 @@ struct Repeat: Codable, Equatable {
         case .month:
             var count = max(0, (Clock.calendar.dateComponents([.month], from: start, to: time).month ?? 0) / every - 1)
             while true {
-                let date = Clock.calendar.date(byAdding: .month, value: count * every, to: start)!
+                var date = Clock.calendar.date(byAdding: .month, value: count * every, to: start)!
+                if let wanted = days.first {
+                    let last = Clock.calendar.range(of: .day, in: .month, for: date)!.count
+                    let more = min(wanted, last) - Clock.calendar.component(.day, from: date)
+                    date += Double(max(0, more)) * 86400
+                }
                 if date > time { return date }
                 count += 1
             }

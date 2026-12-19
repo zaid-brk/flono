@@ -283,23 +283,17 @@ final class ReminderPicker: FloatingPanel, NSWindowDelegate, NSTextFieldDelegate
             rule.days = chosen.isEmpty ? [Repeat.weekday(start)] : chosen.sorted()
         }
         // With the same date and rhythm, keep counting from the old start. It may be on the 31st.
-        if let old, date == offered, rule.sameRhythm(as: old) { rule.start = old.start }
-        if let old, let anchor = monthAnchor(old, rule) { rule.start = anchor }
+        if let old, date == offered, rule.sameRhythm(as: old) {
+            rule.start = old.start
+        } else if let old, old.unit == .month, rule.unit == .month, Calendar.current.isDate(date, inSameDayAs: offered) {
+            // A new time or pace while it is due on the 28th still leads back to the 31st.
+            let wanted = old.days.first ?? Clock.calendar.component(.day, from: old.start)
+            if wanted > Clock.calendar.component(.day, from: start) { rule.days = [wanted] }
+        }
         // Daily at 8:00, set in the afternoon, starts tomorrow.
         rule.round = rule.after(max(start.addingTimeInterval(-1), Clock.reading(at: .now)))
         rule.fresh = !fresh.isHidden && fresh.state == .on
         return Reminder(due: Clock.moment(of: rule.round), repeats: rule)
-    }
-
-    /// A monthly reminder from the 31st, changed while it is due on the 28th, still belongs to the 31st. Looks back
-    /// for a month that has that day and leads to the chosen one.
-    private func monthAnchor(_ old: Repeat, _ rule: Repeat) -> Date? {
-        let calendar = Clock.calendar, wanted = calendar.component(.day, from: old.start)
-        let day = calendar.component(.day, from: rule.start)
-        guard old.unit == .month, rule.unit == .month, wanted > day, Calendar.current.isDate(date, inSameDayAs: offered) else { return nil }
-        let first = rule.start.addingTimeInterval(Double(1 - day) * 86400)
-        return (1...48).lazy.map { calendar.date(byAdding: .month, value: -$0 * max(1, rule.every), to: first)! }
-            .first { calendar.range(of: .day, in: .month, for: $0)!.count >= wanted }?.addingTimeInterval(Double(wanted - 1) * 86400)
     }
 
     private var number: Int { min(99, max(1, count.integerValue)) }
@@ -323,7 +317,7 @@ final class ReminderPicker: FloatingPanel, NSWindowDelegate, NSTextFieldDelegate
         unit.selectItem(at: Repeat.Unit.allCases.firstIndex(of: old?.unit ?? .week)!)
         count.integerValue = old?.every ?? 1
         stepper.integerValue = number
-        let days = old.map(\.days).flatMap { $0.isEmpty ? nil : $0 } ?? [Repeat.weekday(Clock.reading(at: offered))]
+        let days = old.flatMap { $0.unit != .week || $0.days.isEmpty ? nil : $0.days } ?? [Repeat.weekday(Clock.reading(at: offered))]
         for (index, number) in Self.order.enumerated() { weekdays.setSelected(days.contains(number), forSegment: index) }
         fresh.state = old?.fresh == true ? .on : .off
         canClear = reminder != nil

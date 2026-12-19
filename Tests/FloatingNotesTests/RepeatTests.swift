@@ -315,7 +315,19 @@ final class RepeatTests: XCTestCase {
         picker.rhythmChanged()
         set = try XCTUnwrap(picker.reminder.repeats)
         XCTAssertEqual([set.round, set.after(set.after(set.round))], [at("2030-02-28 10:00"), at("2030-06-30 10:00")])
-        XCTAssertEqual(set.start, at("2029-12-31 10:00"))
+        XCTAssertEqual(set.start, at("2030-02-28 10:00"))
+        // Changed once more, it still knows the day.
+        picker.show("a", Reminder(due: Clock.moment(of: set.round), repeats: set), at: picker.frame, now: now)
+        picker.rhythm.selectItem(withTag: 3)
+        picker.rhythmChanged()
+        set = try XCTUnwrap(picker.reminder.repeats)
+        XCTAssertEqual([set.round, set.after(set.round)], [at("2030-02-28 10:00"), at("2030-03-31 10:00")])
+        // The note keeps the date that the picker showed, with no earlier round from the old pace.
+        var note = list(set, whole: true)
+        note.settle(now: moment("2030-01-05 12:00"), in: newYork)
+        XCTAssertEqual(note.reminders?[0].due, moment("2030-02-28 10:00"))
+        note.settle(now: moment("2030-03-01 12:00"), in: newYork)
+        XCTAssertEqual(note.reminders?[0].due, moment("2030-02-28 10:00"))
 
         picker.show("a", nil, at: picker.frame)
         let past = Date(timeIntervalSinceNow: -120)
