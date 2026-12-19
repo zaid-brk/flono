@@ -170,6 +170,11 @@ final class AnswerTests: XCTestCase {
             ("rent is $2,050 (was $1,900)", "rent", "$2,050"), ("launch moved to Dec 2 from Nov 18", "launch date", "Dec 2"),
             ("gate code is now 4411, not 3302", "gate code", "4411"), ("garage code 7730, new shed code 8841", "garage code", "7730"),
             ("passport expires 04/2031", "passport expires", "04/2031"),
+            // The new one is a range, unless the line says that it moved again.
+            ("meeting moved to 3pm to 4pm", "meeting time", "3pm"), ("Conference rescheduled to Oct 4 to Oct 6", "conference date", "Oct 4"),
+            ("meeting moved to 3pm, pushed to 4pm", "meeting time", "4pm"), ("meeting moved to 3pm, now 4pm", "meeting time", "4pm"),
+            ("meeting moved to 3pm, then to 4pm", "meeting time", "4pm"), ("launch slipped to Nov 18, then to Dec 2", "launch date", "Dec 2"),
+            ("rent raised to $1,900, then to $2,050", "rent", "$2,050"), ("gate code changed to 3302 to 4411", "gate code", "4411"),
         ] { XCTAssertEqual(facts(query, text).first.map { $0.isAnswer ? (text as NSString).substring(with: $0.range) : "unsure" }, value, text) }
         XCTAssertFalse(facts("meeting time", "meeting 3pm, moved to Friday").contains(where: \.isAnswer))
     }
