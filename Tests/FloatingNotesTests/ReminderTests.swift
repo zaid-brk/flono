@@ -215,9 +215,9 @@ final class ReminderTests: XCTestCase {
         let picker = ReminderPicker(), calendar = Calendar.current
         defer { picker.orderOut(nil) }
         var chosen: Date?
-        picker.choose = { chosen = $0 }
+        picker.choose = { chosen = $0?.due }
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: .now)!
-        picker.show("a", past, at: picker.frame)
+        picker.show("a", Reminder(due: past), at: picker.frame)
         // An overdue one starts from a time still to come.
         XCTAssertTrue(picker.setButton.isEnabled)
         picker.day.minDate = nil

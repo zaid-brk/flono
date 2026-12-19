@@ -322,6 +322,18 @@ final class Store {
         }
     }
 
+    /// Brings repeating reminders up to now in notes that are not open. An open note does this itself.
+    func settle(except open: Set<UUID>) throws {
+        try queue.sync {
+            for old in try notes("SELECT document FROM notes WHERE instr(document, CAST('\"repeats\":' AS BLOB)) > 0")
+            where !open.contains(old.id) {
+                var note = old
+                note.settle()
+                if note != old { try saving { try write(note) } }
+            }
+        }
+    }
+
     private func write(_ note: Note) throws {
         if !note.saved && note.text.isEmpty && note.title.isEmpty && note.images.isEmpty && note.ink.isEmpty {
             // Drafts have no versions, so damage there must not keep one from closing.
