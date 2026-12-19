@@ -19,19 +19,23 @@ func matching(_ notes: [Note], _ query: String, _ pictures: (Note) -> String = {
 
 /// A floating list of notes. Type to filter, arrows to move, Return to open, Escape to go back.
 /// It shows the saved notes, only the archived ones, or the recently deleted ones.
+/// As Pull it is only a search field until something is typed. Return copies the answer and Command-Return opens the note.
 final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
-    enum Kind { case saved, archived, deleted }
+    enum Kind { case saved, archived, deleted, pull }
     private static let top: CGFloat = 50
     private static let row: CGFloat = 34
     /// With a line of the note under its title, while searching.
     private static let tallRow: CGFloat = 50
+    /// With the answer above both, in Pull.
+    private static let answerRow: CGFloat = 78
     private static let bottom: CGFloat = 8
     private static let maxRows = 8
     private static let footer: CGFloat = 36
     private static let dotRow: CGFloat = 30
 
-    static func fullSize(trash: Bool) -> CGSize {
-        CGSize(width: 360, height: top + row * CGFloat(maxRows) + bottom + (trash ? footer : dotRow))
+    static func fullSize(_ kind: Kind) -> CGSize {
+        CGSize(width: kind == .pull ? 440 : 360,
+               height: top + row * CGFloat(maxRows) + bottom + (kind == .deleted ? footer : kind == .pull ? 0 : dotRow))
     }
 
     let filter = NSTextField()
@@ -39,7 +43,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     let emptyLabel = NSTextField(labelWithString: "")
     let dots = Accent.allCases.map(Dot.init)
     let restoreButton = TabButton(), eraseButton = TabButton(), emptyButton = TabButton()
-    private let scroll = NSScrollView()
+    private let scroll = NSScrollView(), line = NSBox()
     private var all = [Note]()
     private(set) var rows = [Row]()
     var shown: [Note] { rows.map(\.note) }
@@ -51,6 +55,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     /// Deleted notes are not in the index, so that list looks through its own notes.
     var search: ((String, [Note]) -> (rows: [Row], words: [String]))?
     var trash: Bool { kind == .deleted }
+    private var hasDots: Bool { kind == .saved || kind == .archived }
     var choose: ((Row) -> Void)?
     /// Tests use their own, so they never touch the clipboard.
     var clipboard = NSPasteboard.general
@@ -58,7 +63,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     var erase: (([Note]) -> Void)?
 
     init() {
-        super.init(frame: CGRect(origin: .zero, size: Self.fullSize(trash: false)))
+        super.init(frame: CGRect(origin: .zero, size: Self.fullSize(.saved)))
         delegate = self
         build()
     }
@@ -74,12 +79,12 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         filter.cell?.isScrollable = true
         filter.delegate = self
         filter.frame = CGRect(x: 18, y: bounds.height - 33, width: bounds.width - 36, height: 20)
-        filter.autoresizingMask = [.minYMargin]
+        filter.autoresizingMask = [.minYMargin, .width]
         surface.addSubview(filter)
 
-        let line = NSBox(frame: CGRect(x: 0, y: bounds.height - 45, width: bounds.width, height: 1))
+        line.frame = CGRect(x: 0, y: bounds.height - 45, width: bounds.width, height: 1)
         line.boxType = .separator
-        line.autoresizingMask = [.minYMargin]
+        line.autoresizingMask = [.minYMargin, .width]
         surface.addSubview(line)
 
         for (index, dot) in dots.enumerated() {
@@ -140,6 +145,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         case .saved: ("Notes", "Find a note", "Saved notes")
         case .archived: ("Archived", "Find an archived note", "Archived notes")
         case .deleted: ("Recently Deleted", "Find a deleted note", "Recently deleted notes")
+        case .pull: ("Pull", "Pull from your notes", "Answers")
         }
         title = name
         filter.placeholderAttributedString = NSAttributedString(string: hint, attributes: [
@@ -147,7 +153,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         filter.setAccessibilityLabel(hint)
         table.setAccessibilityLabel(label)
         filter.stringValue = ""
-        dots.forEach { $0.state = .off; $0.isHidden = trash }
+        dots.forEach { $0.state = .off; $0.isHidden = !hasDots }
         setFrame(frame, display: false)
         refresh()
         makeKeyAndOrderFront(nil)
@@ -177,30 +183,33 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         let colored = all.filter { color == nil || $0.accent == color }
         let found = trash ? nil : search?(filter.stringValue, colored)
         words = found?.words ?? []
-        table.rowHeight = words.isEmpty ? Self.row : Self.tallRow
-        rows = (found?.rows ?? matching(colored, filter.stringValue).map { Row(note: $0) })
+        table.rowHeight = words.isEmpty && kind != .pull ? Self.row : Self.tallRow
+        rows = kind == .pull && !searching ? [] : (found?.rows ?? matching(colored, filter.stringValue).map { Row(note: $0) })
             .filter { kind != .saved || searching || !$0.note.archived }
         table.reloadData()
         emptyLabel.stringValue = if all.isEmpty {
             switch kind {
-            case .saved: "No saved notes"
+            case .saved, .pull: "No saved notes"
             case .archived: "Nothing archived"
             case .deleted: "Nothing deleted"
             }
         } else { searching || color != nil ? "No matches" : "Only archived notes" }
-        emptyLabel.isHidden = !shown.isEmpty
+        // Pull waits for a question with nothing but its field.
+        let waits = kind == .pull && !searching && !all.isEmpty
+        emptyLabel.isHidden = !shown.isEmpty || waits
+        line.isHidden = waits
         scroll.isHidden = shown.isEmpty
         let buttons = trash && !all.isEmpty
         [restoreButton, eraseButton, emptyButton].forEach { $0.isHidden = !buttons }
         [restoreButton, eraseButton].forEach { $0.isEnabled = !shown.isEmpty }
         let below = Self.bottom + (buttons ? Self.footer : 0)
-        let tall = min(max(table.rowHeight * CGFloat(rows.count), Self.row), Self.row * CGFloat(Self.maxRows))
-        let height = Self.top + (trash ? 0 : Self.dotRow) + tall + below
+        let tall = min(max(rows.map(height).reduce(0, +), Self.row), Self.row * CGFloat(Self.maxRows))
+        let height = waits ? 46 : Self.top + (hasDots ? Self.dotRow : 0) + tall + below
         setFrame(CGRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height), display: true)
         scroll.frame = CGRect(x: 0, y: below, width: frame.width, height: tall)
         emptyLabel.setFrameOrigin(CGPoint(x: 18, y: below + 8))
         invalidateShadow()
-        if shown.isEmpty { announce(emptyLabel.stringValue) } else { select(0) }
+        if !shown.isEmpty { select(0) } else if !waits { announce(emptyLabel.stringValue) }
     }
 
     private func select(_ row: Int) {
@@ -220,14 +229,16 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         switch selector {
         case #selector(moveUp): select(table.selectedRow - 1)
         case #selector(moveDown): select(table.selectedRow + 1)
-        case #selector(insertNewline): pick(table.selectedRow)
+        case #selector(insertNewline):
+            // Only an answer can be copied, never a line that is only close.
+            if kind != .pull { pick(table.selectedRow) } else if !copyAnswer() { NSSound.beep() }
         case #selector(cancelOperation): cancel?()
         case #selector(insertTab):
-            if !trash { makeFirstResponder(dots[0]) }
-            else if !restoreButton.isHidden { makeFirstResponder(shown.isEmpty ? emptyButton : restoreButton) }
+            if hasDots { makeFirstResponder(dots[0]) }
+            else if trash, !restoreButton.isHidden { makeFirstResponder(shown.isEmpty ? emptyButton : restoreButton) }
         case #selector(insertBacktab):
-            if !trash { makeFirstResponder(dots.last) }
-            else if !emptyButton.isHidden { makeFirstResponder(emptyButton) }
+            if hasDots { makeFirstResponder(dots.last) }
+            else if trash, !emptyButton.isHidden { makeFirstResponder(emptyButton) }
         default: return false
         }
         return true
@@ -251,9 +262,9 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         if rows.indices.contains(row) { choose?(rows[row]) }
     }
 
-    /// Copies the answer in the selected row and goes back, ready to paste. Text selected in the filter comes first.
+    /// Copies the answer in the selected row and goes back, ready to paste.
     private func copyAnswer() -> Bool {
-        guard !trash, filter.currentEditor()?.selectedRange.length ?? 0 == 0, rows.indices.contains(table.selectedRow),
+        guard !trash, rows.indices.contains(table.selectedRow),
               let answer = rows[table.selectedRow].answer else { return false }
         clipboard.clearContents()
         clipboard.setString(answer, forType: .string)
@@ -269,7 +280,14 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
             return true
         }
         if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
-           event.charactersIgnoringModifiers == "c", copyAnswer() { return true }
+           event.charactersIgnoringModifiers == "c",
+           // Text selected in the filter comes first.
+           filter.currentEditor()?.selectedRange.length ?? 0 == 0, copyAnswer() { return true }
+        if kind == .pull, event.charactersIgnoringModifiers == "\r",
+           event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
+            pick(table.selectedRow)
+            return true
+        }
         return performEdit(event) || super.performKeyEquivalent(with: event)
     }
 
@@ -301,20 +319,25 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         // The answer is what was asked for, so it is heard first.
         return ((row.answer.map { [$0] } ?? []) + [note.heading, note.accent.rawValue] + (note.pinned ? ["Pinned"] : []) + (note.archived ? ["Archived"] : [])
             + note.tags.map { "tag " + $0 } + [detail(note)]
-            + (row.answer != nil ? ["Command C copies it"] : words.isEmpty ? []
-                : [row.fact.map { excerpt(of: $0, isClosest: row.isClosest).line } ?? excerpt(of: note, words, read)].compactMap { $0 })).joined(separator: ", ")
+            + (row.answer != nil && kind != .pull ? ["Command C copies it"] : words.isEmpty ? []
+                : [row.fact.map { excerpt(of: $0, isClosest: row.isClosest).line } ?? excerpt(of: note, words, read)].compactMap { $0 })
+            + (kind != .pull ? [] : [row.answer == nil ? "Command Return opens it" : "Return copies it, Command Return opens it"])).joined(separator: ", ")
     }
 
+    private func height(_ row: Row) -> CGFloat { kind == .pull && row.answer != nil ? Self.answerRow : table.rowHeight }
+
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { height(rows[row]) }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { ListRow() }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         let note = rows[row].note, isClosest = rows[row].isClosest, fact = rows[row].fact.map { excerpt(of: $0, isClosest: isClosest) }
-        let line = fact?.line ?? (self.words.isEmpty ? nil : excerpt(of: note, self.words, read)), tall = tableView.rowHeight
+        let line = fact?.line ?? (self.words.isEmpty ? nil : excerpt(of: note, self.words, read)), tall = height(rows[row])
         let cell = NSTableCellView(frame: CGRect(x: 0, y: 0, width: frame.width, height: tall))
         // The title and what sits beside it move up to make room for the line below.
-        let middle = line == nil ? tall / 2 : tall - 16
+        let middle = line == nil && kind != .pull ? tall / 2 : Self.tallRow - 16
         let mark = NSImageView(image: note.accent.bookmark)
         mark.frame = CGRect(x: 18, y: middle - 8, width: 8, height: 16)
         let date = NSTextField(labelWithString: detail(note))
@@ -343,6 +366,30 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         parts.append(name)
         let height = name.intrinsicContentSize.height
         name.frame = CGRect(x: 36, y: middle - height / 2, width: left - 12 - 36, height: height)
+        /// What the selected row can do, at the right end of a line.
+        func hint(_ label: String, at middle: CGFloat) -> CGFloat {
+            let key = NSTextField(labelWithString: label)
+            key.font = .systemFont(ofSize: 12)
+            key.textColor = .secondaryLabelColor
+            key.sizeToFit()
+            key.setFrameOrigin(CGPoint(x: cell.bounds.width - 18 - key.frame.width, y: middle - key.frame.height / 2))
+            key.identifier = ListRow.key
+            key.isHidden = tableView.selectedRow != row
+            parts.append(key)
+            return key.frame.minX - 12
+        }
+        var end = cell.bounds.width - 18
+        if kind == .pull {
+            end = hint("\u{2318}\u{21A9} Open", at: 16)
+            if let answer = rows[row].answer {
+                let value = NSTextField(labelWithString: answer)
+                value.font = .systemFont(ofSize: 17, weight: .semibold)
+                value.lineBreakMode = .byTruncatingMiddle
+                let height = value.intrinsicContentSize.height
+                value.frame = CGRect(x: 36, y: tall - 20 - height / 2, width: hint("\u{21A9} Copy", at: tall - 20) - 36, height: height)
+                parts.append(value)
+            }
+        } else if fact?.answer != nil { end = hint("\u{2318}C", at: 16) }
         if let line {
             let styled = NSMutableAttributedString(string: line, attributes: [
                 .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: cut])
@@ -352,19 +399,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
             }
             let passage = NSTextField(labelWithAttributedString: styled)
             let height = passage.intrinsicContentSize.height
-            passage.frame = CGRect(x: 36, y: 16 - height / 2, width: cell.bounds.width - 18 - 36 - (fact?.answer == nil ? 0 : 36), height: height)
+            passage.frame = CGRect(x: 36, y: 16 - height / 2, width: end - 36, height: height)
             parts.append(passage)
-            if fact?.answer != nil {
-                let key = NSTextField(labelWithString: "\u{2318}C")
-                key.font = .systemFont(ofSize: 12)
-                key.textColor = .secondaryLabelColor
-                key.sizeToFit()
-                key.setFrameOrigin(CGPoint(x: cell.bounds.width - 18 - key.frame.width, y: 16 - key.frame.height / 2))
-                // Only the selected row can be copied.
-                key.identifier = ListRow.key
-                key.isHidden = tableView.selectedRow != row
-                parts.append(key)
-            }
         }
         // The row reads as one phrase.
         for part in parts {
@@ -383,7 +419,7 @@ private final class ListRow: NSTableRowView {
     static let key = NSUserInterfaceItemIdentifier("key")
 
     override var isSelected: Bool {
-        didSet { subviews.flatMap(\.subviews).first { $0.identifier == Self.key }?.isHidden = !isSelected }
+        didSet { subviews.flatMap(\.subviews).filter { $0.identifier == Self.key }.forEach { $0.isHidden = !isSelected } }
     }
 
     override func drawSelection(in dirtyRect: NSRect) {

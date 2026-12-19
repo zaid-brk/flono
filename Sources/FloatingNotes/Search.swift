@@ -19,7 +19,8 @@ struct Row {
 }
 
 /// Notes with the words in their title, then answers, then other notes with the words. If that is little, the closest lines too.
-func rows(_ query: String, in notes: [Note], _ store: Store, _ reader: Reader) -> (rows: [Row], words: [String]) {
+/// Pull puts every answer first.
+func rows(_ query: String, in notes: [Note], _ store: Store, _ reader: Reader, answersFirst: Bool = false) -> (rows: [Row], words: [String]) {
     let found = search(query, in: notes, store), all = query.split(whereSeparator: \.isWhitespace).map(String.init)
     let words = all.filter { $0.first != "#" }, phrase = words.joined(separator: " ")
     guard !words.isEmpty else { return (found.notes.map { Row(note: $0) }, found.words) }
@@ -27,7 +28,7 @@ func rows(_ query: String, in notes: [Note], _ store: Store, _ reader: Reader) -
     let facts = reader.pull(phrase, from: pool.map { ($0.id, reader.page($0) { store.words(inImage: $0) }) })
         .map { Row(note: pool[$0.note], fact: $0, isClosest: !$0.isAnswer) }
     let answers = facts.filter { $0.answer != nil }
-    let titled = found.notes.filter { $0.heading.range(of: phrase, options: loose) != nil }
+    let titled = answersFirst ? [] : found.notes.filter { $0.heading.range(of: phrase, options: loose) != nil }
     var rows = titled.map { note in answers.first { $0.note.id == note.id } ?? Row(note: note) }
     func add(_ more: [Row]) {
         let known = Set(rows.map(\.note.id))
