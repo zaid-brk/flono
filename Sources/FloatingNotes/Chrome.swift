@@ -72,7 +72,16 @@ class FloatingPanel: NSPanel {
         backdrop.autoresizingMask = [.width, .height]
         surface.addSubview(backdrop)
     }
-    override var canBecomeKey: Bool { true }
+    /// While true no window here can take the keyboard.
+    private static var letsGo = false
+    override var canBecomeKey: Bool { !Self.letsGo }
+
+    /// Closes this window and gives the keyboard back to the app in front. macOS would give it to a note that is open.
+    func orderOutToOtherApp() {
+        Self.letsGo = true
+        orderOut(nil)
+        Self.letsGo = false
+    }
 }
 
 /// Empty space along the top. Drag to move the note, double-click to collapse or expand it.

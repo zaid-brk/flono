@@ -3,7 +3,7 @@ import ServiceManagement
 
 @MainActor
 final class App: NSObject, NSApplicationDelegate {
-    let shortcut = Shortcut()
+    let shortcut = Shortcut(), pullShortcut = Shortcut()
     var status: NSStatusItem!
     var store: Store! {
         didSet {
@@ -139,7 +139,11 @@ final class App: NSObject, NSApplicationDelegate {
             NSApp.servicesProvider = self
             if testing { toggle() }
             let choice = Binding(rawValue: defaults.string(forKey: "shortcut") ?? "") ?? .control
-            if !CommandLine.arguments.contains("--smoke-test") { configure(choice) }
+            if !CommandLine.arguments.contains("--smoke-test") {
+                configure(choice)
+                // If another app has it, the menu says so. An alert at every launch would be too much.
+                try? pullWith(pullChoice)
+            }
         } catch {
             show(error)
             NSApp.terminate(nil)
@@ -152,7 +156,10 @@ final class App: NSObject, NSApplicationDelegate {
         try? FileManager.default.removeItem(at: root)
     }
 
-    func applicationWillTerminate(_ notification: Notification) { shortcut.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        shortcut.stop()
+        pullShortcut.stop()
+    }
 
     private func configure(_ choice: Binding) {
         do {
@@ -160,6 +167,22 @@ final class App: NSObject, NSApplicationDelegate {
                 if NSApp.modalWindow == nil { self?.toggle() }
             }
             defaults.set(choice.rawValue, forKey: "shortcut")
+        } catch { show(error) }
+    }
+
+    private var pullChoice: Binding { Binding(rawValue: defaults.string(forKey: "pullShortcut") ?? "") ?? .pullCommand }
+
+    private func pullWith(_ choice: Binding) throws {
+        try pullShortcut.start(choice) { [weak self] in
+            if NSApp.modalWindow == nil { self?.togglePull() }
+        }
+    }
+
+    @objc func choosePullShortcut(_ item: NSMenuItem) {
+        guard let choice = Binding(rawValue: item.title) else { return }
+        do {
+            try pullWith(choice)
+            defaults.set(choice.rawValue, forKey: "pullShortcut")
         } catch { show(error) }
     }
 
@@ -336,6 +359,12 @@ final class App: NSObject, NSApplicationDelegate {
     @objc func showList() { present(.saved) }
     @objc func showArchived() { present(.archived) }
     @objc func showDeleted() { present(.deleted) }
+    @objc func togglePull() {
+        if list.isVisible, list.kind == .pull { list.cancel?(); return }
+        // Hiding the last note can hide the app, and then nothing would show.
+        NSApp.unhideWithoutActivation()
+        present(.pull)
+    }
 
     private func present(_ kind: NotesList.Kind) {
         let trash = kind == .deleted
@@ -344,7 +373,7 @@ final class App: NSObject, NSApplicationDelegate {
         guard panels.allSatisfy({ !$0.note.saved || $0.flush() }) else { return }
         do {
             notes = switch kind {
-            case .saved: try savedNotes()
+            case .saved, .pull: try savedNotes()
             case .archived: try savedNotes().filter(\.archived)
             case .deleted: try deletedNotes()
             }
@@ -353,7 +382,7 @@ final class App: NSObject, NSApplicationDelegate {
         let origin = panels.first { $0.isKeyWindow }
             ?? (cheatSheet.isKeyWindow ? lastFocused.flatMap { $0.isVisible ? $0 : nil } : nil)
         let layout = placement
-        let size = NotesList.fullSize(trash: trash)
+        let size = NotesList.fullSize(kind)
         let around = origin?.settledFrame ?? layout.fallback
         // Over the note in use, just below its title. Otherwise in the upper middle of the screen.
         let top = origin == nil ? around.maxY - around.height / 5 : around.maxY - min(76, around.height + 8)
@@ -366,13 +395,18 @@ final class App: NSObject, NSApplicationDelegate {
             if let image { self.panels.first { $0.note.id == note.id }?.jump(toImage: image) }
         }
         list.search = { [weak self] query, notes in
-            self.map { FloatingNotes.rows(query, in: notes, $0.store, $0.reader) } ?? ([], [])
+            self.map { FloatingNotes.rows(query, in: notes, $0.store, $0.reader, answersFirst: kind == .pull) } ?? ([], [])
         }
         list.read = { [weak self] in self?.store.words(inImage: $0) }
         list.erase = { [weak self] in self?.erase($0) }
         list.cancel = { [weak self, weak origin] in
-            self?.list.orderOut(nil)
-            if let origin, origin.isVisible { origin.makeKeyAndOrderFront(nil) } else { self?.returnFocus() }
+            if let origin, origin.isVisible {
+                self?.list.orderOut(nil)
+                origin.makeKeyAndOrderFront(nil)
+            } else {
+                self?.list.orderOutToOtherApp()
+                self?.returnFocus()
+            }
         }
         list.show(notes, kind, at: layout.fit(CGRect(x: around.midX - size.width / 2, y: top - size.height,
                                                width: size.width, height: size.height)))
@@ -400,7 +434,7 @@ final class App: NSObject, NSApplicationDelegate {
                 note.makeKeyAndOrderFront(nil)
             } else { self.returnFocus() }
         }
-        cheatSheet.show(shortcut.binding, at: layout.fit(frame))
+        cheatSheet.show(shortcut.binding, pullShortcut.binding, at: layout.fit(frame))
     }
 
     /// Small windows need a denser background than notes do to stay readable over text.
@@ -710,12 +744,22 @@ extension App: NSMenuDelegate {
         levels.addItem(withTitle: "", action: nil, keyEquivalent: "").view = holder
         menu.addItem(withTitle: "Background Opacity", action: nil, keyEquivalent: "").submenu = levels
         let shortcuts = NSMenu()
-        for choice in Binding.allCases {
+        for choice in Binding.forNotes {
             let entry = shortcuts.addItem(withTitle: choice.rawValue, action: #selector(chooseShortcut), keyEquivalent: "")
             entry.target = self
             entry.state = shortcut.binding == choice ? .on : .off
         }
         menu.addItem(withTitle: "Shortcut", action: nil, keyEquivalent: "").submenu = shortcuts
+        let pulls = NSMenu()
+        for choice in Binding.forPull {
+            let entry = pulls.addItem(withTitle: choice.rawValue, action: #selector(choosePullShortcut), keyEquivalent: "")
+            entry.target = self
+            entry.state = pullShortcut.binding == choice ? .on : .off
+        }
+        menu.addItem(withTitle: "Pull Shortcut", action: nil, keyEquivalent: "").submenu = pulls
+        if pullShortcut.binding != pullChoice {
+            menu.addItem(withTitle: "\(pullChoice.rawValue) is already in use. Choose another above.", action: nil, keyEquivalent: "")
+        }
         item("Open at Login", #selector(toggleLogin)).state = SMAppService.mainApp.status == .enabled ? .on : .off
         if shortcut.needsPermission {
             menu.addItem(withTitle: "Double Control needs Accessibility. Choose a shortcut above.", action: nil, keyEquivalent: "")
@@ -735,6 +779,7 @@ extension App: NSMenuDelegate {
             menu.addItem(withTitle: "Notes Could Not Be Read", action: nil, keyEquivalent: "")
         }
         _ = item("All Notes", #selector(showList), key: "k")
+        _ = item("Pull from Notes", #selector(togglePull))
         _ = item("Archived", #selector(showArchived))
         _ = item("Recently Deleted", #selector(showDeleted))
         menu.addItem(withTitle: "Restore Backup", action: nil, keyEquivalent: "").submenu = backupMenu()

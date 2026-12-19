@@ -32,17 +32,27 @@ struct DoubleControl {
     }
 }
 
-enum Binding: String, CaseIterable {
+enum Binding: String {
     case control = "Double Control"
     case command = "Option + Command + N"
     case shift = "Control + Shift + N"
+    case pullCommand = "Option + Command + K"
+    case pullSpace = "Option + Space"
+    case pullShift = "Control + Shift + P"
     case off = "Menu only"
 
-    var modifiers: UInt32? {
+    /// What can show and hide the notes, and what can open Pull.
+    static let forNotes: [Binding] = [.control, .command, .shift, .off]
+    static let forPull: [Binding] = [.pullCommand, .pullSpace, .pullShift, .off]
+
+    var keys: (code: Int, modifiers: Int)? {
         switch self {
-        case .command: return UInt32(optionKey | cmdKey)
-        case .shift: return UInt32(controlKey | shiftKey)
-        default: return nil
+        case .command: (kVK_ANSI_N, optionKey | cmdKey)
+        case .shift: (kVK_ANSI_N, controlKey | shiftKey)
+        case .pullCommand: (kVK_ANSI_K, optionKey | cmdKey)
+        case .pullSpace: (kVK_Space, optionKey)
+        case .pullShift: (kVK_ANSI_P, controlKey | shiftKey)
+        case .control, .off: nil
         }
     }
 }
@@ -78,13 +88,13 @@ final class Shortcut {
     }
 
     func start(_ choice: Binding, toggle: @escaping () -> Void) throws {
-        if let modifiers = choice.modifiers {
+        if let keys = choice.keys {
             if choice == binding { callback = toggle; return }
             // Reserve the replacement before giving up a working shortcut.
             var token: EventHotKeyRef?
             Self.sequence &+= 1
             let id = Self.sequence
-            let result = RegisterEventHotKey(UInt32(kVK_ANSI_N), modifiers,
+            let result = RegisterEventHotKey(UInt32(keys.code), UInt32(keys.modifiers),
                 EventHotKeyID(signature: 0x464e4f54, id: id), GetApplicationEventTarget(),
                 UInt32(kEventHotKeyExclusive), &token)
             guard result == noErr, let token else {

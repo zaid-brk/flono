@@ -280,4 +280,69 @@ final class AnswerTests: XCTestCase {
         panel = try XCTUnwrap(app.panels.first { $0.note.id == pass.id })
         XCTAssertTrue(panel.editor.visibleRect.contains(try XCTUnwrap(panel.editor.pictures.first).frame))
     }
+
+    @MainActor func testPullCopiesWithReturnAndOpensWithCommandReturn() throws {
+        _ = NSApplication.shared
+        let app = App(), suite = UUID().uuidString, board = NSPasteboard(name: .init(UUID().uuidString))
+        app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let iceland = try add("Iceland trip", "", image: "BOARDING PASS\nFlight QR704, confirmation QX7RTL, seat 12A")
+        var gone = Note(text: "Flight BA12, confirmation ZZ9PQR", saved: true, title: "Rome trip")
+        gone.deleted = .now
+        try store.flush(gone)
+        app.store = store
+        app.list.clipboard = board
+        defer {
+            board.releaseGlobally()
+            app.list.orderOut(nil)
+            app.panels.forEach { $0.orderOut(nil) }
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        func type(_ words: String) {
+            if !app.list.isVisible { app.togglePull() }
+            app.list.filter.stringValue = words
+            app.list.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        }
+        func press(_ command: Selector) { _ = app.list.control(app.list.filter, textView: NSTextView(), doCommandBy: command) }
+
+        app.togglePull()
+        XCTAssertEqual(app.list.frame.height, 46)
+        XCTAssertTrue(app.list.rows.isEmpty)
+        app.togglePull()
+        XCTAssertFalse(app.list.isVisible)
+
+        board.setString("mine", forType: .string)
+        type("flight confirmation")
+        XCTAssertEqual(app.list.rows.map(\.answer), ["QX7RTL"])
+        press(#selector(NSResponder.cancelOperation))
+        XCTAssertFalse(app.list.isVisible)
+        XCTAssertEqual(board.string(forType: .string), "mine")
+        // A line that is only close is not an answer, so Return leaves it.
+        type("hotel confirmation")
+        XCTAssertEqual(app.list.rows.compactMap(\.answer), [])
+        press(#selector(NSResponder.insertNewline))
+        XCTAssertEqual(board.string(forType: .string), "mine")
+        XCTAssertTrue(app.list.isVisible)
+
+        type("flight confirmation")
+        press(#selector(NSResponder.insertNewline))
+        XCTAssertEqual(board.string(forType: .string), "QX7RTL")
+        XCTAssertFalse(app.list.isVisible)
+        XCTAssertTrue(app.panels.isEmpty)
+
+        type("flight confirmation")
+        XCTAssertTrue(app.list.performKeyEquivalent(with: try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: app.list.windowNumber, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))))
+        let panel = try XCTUnwrap(app.panels.first { $0.note.id == iceland.id })
+        XCTAssertTrue(panel.editor.visibleRect.contains(try XCTUnwrap(panel.editor.pictures.first).frame))
+    }
+
+    func testPullShowsEveryAnswerBeforeTitles() throws {
+        try add("Flight confirmation", "Flight QR704, confirmation QX7RTL, seat 12A\nFlight BA12, confirmation ZZ9PQR, seat 3C")
+        try add("Oslo trip", "Flight SK45, confirmation MM4WXY")
+        try add("Flight confirmation tips", "print it")
+        let shown = rows("flight confirmation", in: try store.load(), store, reader, answersFirst: true).rows
+        XCTAssertEqual(Set(shown.prefix(3).map(\.answer)), ["QX7RTL", "ZZ9PQR", "MM4WXY"])
+        XCTAssertEqual(shown.last?.note.title, "Flight confirmation tips")
+    }
 }

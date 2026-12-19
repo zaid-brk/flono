@@ -58,6 +58,20 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(count, 2)
     }
 
+    @MainActor func testPullHasItsOwnShortcut() throws {
+        _ = NSApplication.shared
+        let notes = Shortcut(), pull = Shortcut()
+        defer { notes.stop(); pull.stop() }
+        var fired = [String]()
+        try notes.start(.shift) { fired.append("notes") }
+        // Not the default, which an installed copy of the app may hold.
+        try pull.start(.pullShift) { fired.append("pull") }
+        let id = try XCTUnwrap(pull.registrationID)
+        XCTAssertFalse(notes.receive(id: id, down: true))
+        XCTAssertTrue(pull.receive(id: id, down: true))
+        XCTAssertEqual(fired, ["pull"])
+    }
+
     @MainActor func testConflictingShortcutKeepsPreviousChoice() throws {
         _ = NSApplication.shared
         let first = Shortcut()

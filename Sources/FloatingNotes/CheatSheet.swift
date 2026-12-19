@@ -50,6 +50,12 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
             ("Click a dot", "Only that bookmark color"),
             ("Esc or \u{2318}W", "Back to the note"),
         ]),
+        ("Pull", [
+            ("pull", "Ask your notes from any app"),
+            ("Return", "Copy the answer"),
+            ("\u{2318}Return", "Open the note it is from"),
+            ("Esc", "Back to where you were"),
+        ]),
         ("Anywhere", [
             ("", "Show or hide notes"),
             ("Services, New Flono Note", "Capture selected text"),
@@ -69,7 +75,7 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
     private(set) var shown = [String]()
     /// After the search or the sheet is closed, gives the keyboard back.
     var done: (() -> Void)?
-    private var toggleKeys = ""
+    private var toggleKeys = "", pullKeys = ""
     /// Scrolls when the screen is too short for the whole sheet.
     private let scroll = NSScrollView()
     private let list = Rows()
@@ -149,7 +155,7 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
             list.addSubview(label)
         }
         for (name, all) in Self.groups {
-            let rows = all.map { ($0.0.isEmpty ? toggleKeys : $0.0, $0.1) }
+            let rows = all.map { ($0.0.isEmpty ? toggleKeys : $0.0 == "pull" ? pullKeys : $0.0, $0.1) }
                 .filter { Self.matches(filter.stringValue, "\($0.0) \($0.1) \(name)") }
             guard !rows.isEmpty else { continue }
             place(name, .secondaryLabelColor, .semibold, 20, 300)
@@ -216,8 +222,9 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
         return label
     }
 
-    func show(_ binding: Binding, at frame: CGRect) {
+    func show(_ binding: Binding, _ pull: Binding, at frame: CGRect) {
         toggleKeys = binding == .off ? "Menu bar icon" : binding.rawValue
+        pullKeys = pull == .off ? "Menu bar icon" : pull.rawValue
         filter.stringValue = ""
         fill()
         setFrame(frame, display: true)
