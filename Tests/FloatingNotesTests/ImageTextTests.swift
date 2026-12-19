@@ -194,6 +194,18 @@ final class ImageTextTests: XCTestCase {
         XCTAssertEqual(try store.unread().count, 2)
     }
 
+    @MainActor func testImagesOfARestoredBackupAreReadAgain() throws {
+        _ = NSApplication.shared
+        let id = UUID(), app = App(), backup = try Store(url: folder.appending(path: "backup.sqlite")), bytes = try screenshot("Gate 47")
+        for library in [store!, backup] {
+            try library.saveImage(bytes, as: id)
+            app.store = library
+            let end = Date(timeIntervalSinceNow: 15)
+            while library.words(inImage: id) == nil, end > .now { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1)) }
+            XCTAssertEqual(library.words(inImage: id), "Gate 47")
+        }
+    }
+
     @MainActor func testAppReadsImagesAndOpensAtThem() throws {
         _ = NSApplication.shared
         let app = App(), suite = UUID().uuidString

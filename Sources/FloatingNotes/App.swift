@@ -8,7 +8,8 @@ final class App: NSObject, NSApplicationDelegate {
     var store: Store! {
         didSet {
             store?.didWrite = { [weak self] in DispatchQueue.main.async { self?.remindersChanged() } }
-            // At launch, and when a backup brings in other reminders.
+            // At launch, and when a backup brings in other reminders, and images it has no words for.
+            tried = []
             remindersChanged()
         }
     }
@@ -567,7 +568,7 @@ final class App: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.async { [weak self] in
                 self?.reading = false
-                self?.tried.formUnion(new)
+                if self?.store === store { self?.tried.formUnion(new) }
                 // A backup may have taken its place meanwhile.
                 if let self, self.store !== store { self.readImages() }
             }
