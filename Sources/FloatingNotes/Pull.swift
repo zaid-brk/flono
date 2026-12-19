@@ -16,6 +16,8 @@ struct Fact: Equatable {
     let image: Int?
     /// Every word asked for stands close to the value. Otherwise this is only one of the closest lines.
     let isAnswer: Bool
+    /// It may replace an answer that was noted before, which is then no longer certain.
+    var isNews = false
 }
 
 /// Reads each note once and remembers its parts, so that typing does not wait for all of them every time.
@@ -88,6 +90,8 @@ private struct Vocabulary {
         return words.count - 1
     }
 
+    func known(_ word: String) -> Int? { numbers[word] }
+
     func strengths(_ term: String) -> [Double] {
         let isKnown = numbers[term] != nil
         return words.map { strength(term, word: $0, isKnown: isKnown) }
@@ -105,7 +109,8 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
         return log(1 + Double(notes.count) / Double(max(count, 1))) * (Asked.generic.contains(term) ? 0.3 : 1)
     }
     let whole = weights.reduce(0, +)
-    var found = [(fact: Fact, score: Double)]()
+    let changes = Set(Asked.changes.compactMap(vocabulary.known))
+    var found = [(fact: Fact, score: Double, isNews: Bool)]()
     var promising = [(index: Int, anywhere: [Double], score: Double)]()
     for (index, note) in notes.enumerated() {
         let anywhere = tables.indices.map { meets($0, note.words) }
@@ -116,7 +121,9 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
     if promising.count > 200 { promising = Array(promising.sorted { ($0.score, -$0.index) > ($1.score, -$1.index) }.prefix(200)).sorted { $0.index < $1.index } }
     for (index, anywhere, _) in promising {
         let note = notes[index]
-        let heading = tables.indices.map { meets($0, note.heading) }
+        let heading = tables.indices.map { meets($0, note.heading) }, title = tables.indices.map { meets($0, note.title) }
+        let covered = tables.indices.reduce(0) { $0 + (anywhere[$1] >= 0.6 ? weights[$1] : 0) } / whole
+        let isNewNote = note.title.contains(where: changes.contains)
         let inLines = note.lines.map { line in tables.indices.map { meets($0, line.words) } }
         for (number, line) in note.lines.enumerated() {
             // A settings screen has the label on the line above.
@@ -130,7 +137,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
                     let best = max(inClause[i] * (1 + 0.1 * Double(i)), above * 0.95, inLines[number][i] * 0.8, heading[i] * 0.7, anywhere[i] * 0.35)
                     score += weights[i] * best
                     guard !Asked.generic.contains(asked.terms[i]) else { continue }
-                    if max(inClause[i], above, inLines[number][i], heading[i]) < 0.6 { isNear = false }
+                    if max(inClause[i], above, inLines[number][i], title[i]) < 0.6 { isNear = false }
                     if max(inClause[i], above, inLines[number][i]) >= 0.6 { isSaid = true }
                 }
                 guard let value = answer(in: clause, of: line.text, asked, hasLabel: hasLabel && inLines[number - 1].contains { $0 > 0 }, isAsked: isAsked) else { continue }
@@ -144,15 +151,31 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
                 let hasCode = !asked.terms.contains("code") || (line.words + (hasLabel ? note.lines[number - 1].words : [])).contains { codes[$0] > 0 }
                 let isAnswer = isNear && fits && hasCode && isOwn && !value.isUnsure && (isSaid || asked.shape?.isDistinct == true)
                 score = score / whole + (fits ? 0.25 : 0) + (value.isNext ? 0.1 : 0) + (value.isExact ? 0.1 : 0)
-                found.append((Fact(value: value.text, line: line.text, note: index, image: line.image, isAnswer: isAnswer), score))
+                found.append((Fact(value: value.text, line: line.text, note: index, image: line.image, isAnswer: isAnswer), score,
+                              fits && covered >= 0.5 && (isNewNote || clause.words.contains(where: changes.contains))))
             }
         }
     }
-    // Equal scores keep the order of the notes.
-    let ranked = found.enumerated().sorted { ($0.element.score, -$0.offset) > ($1.element.score, -$1.offset) }.map(\.element)
+    // Equal scores keep the order of the notes, which has the last edited first.
+    func rank(_ item: (fact: Fact, score: Double, isNews: Bool)) -> Double { item.score + (item.fact.isAnswer ? 0.05 : 0) }
+    let ranked = found.enumerated().sorted { (rank($0.element), -$0.offset) > (rank($1.element), -$1.offset) }.map(\.element)
     var seen = Set<String>()
-    let best = ranked.filter { $0.score >= 0.55 && seen.insert("\($0.fact.note) \($0.fact.line)").inserted }.prefix(limit).map(\.fact)
-    return best.filter(\.isAnswer) + best.filter { !$0.isAnswer }
+    var best = ranked.filter { $0.score >= 0.55 && seen.insert("\($0.fact.note) \($0.fact.line)").inserted }
+    // "The combo is now 28-5-19" goes before an old combo. If it misses a word that was asked for, nothing is certain.
+    let values = Set(best.filter { $0.fact.isAnswer && !$0.isNews }.map(\.fact.value))
+    if let news = best.first(where: { $0.isNews && $0.fact.isAnswer }) ?? best.first(where: \.isNews), !values.isEmpty, !values.contains(news.fact.value) {
+        if !news.fact.isAnswer {
+            best = best.map { item in
+                let fact = item.fact
+                return (Fact(value: fact.value, line: fact.line, note: fact.note, image: fact.image, isAnswer: false), item.score, item.isNews)
+            }
+        }
+        best.removeAll { $0.fact == news.fact }
+        let first = Fact(value: news.fact.value, line: news.fact.line, note: news.fact.note, image: news.fact.image, isAnswer: news.fact.isAnswer, isNews: true)
+        best.insert((first, news.score, true), at: 0)
+    }
+    let shown = best.prefix(limit).map(\.fact)
+    return shown.filter(\.isAnswer) + shown.filter { !$0.isAnswer }
 }
 
 // MARK: Reading notes
@@ -163,7 +186,7 @@ private struct Parts {
         let text: String, words: [Int], clauses: [Clause], image: Int?
         var isLabel: Bool { words.count <= 2 && !text.contains(where: \.isNumber) }
     }
-    let heading: [Int], lines: [Line], words: [Int]
+    let title: [Int], heading: [Int], lines: [Line], words: [Int]
 
     init(_ page: Page, _ vocabulary: inout Vocabulary) {
         func numbers(_ text: String) -> [Int] { split(text).map { vocabulary.number($0) } }
@@ -176,9 +199,10 @@ private struct Parts {
                 return Line(text: line, words: parts.flatMap(\.words), clauses: parts, image: image)
             }
         }
-        let text = read(page.text, nil), images = page.images.enumerated().flatMap { read($1, $0) }, title = numbers(page.title)
+        let text = read(page.text, nil), images = page.images.enumerated().flatMap { read($1, $0) }
+        title = numbers(page.title)
         lines = text + images
-        // A note without a title says what it is about at the start.
+        // A note without a title says what it is about at the start. That helps it rank, but a long note can go on about anything.
         heading = title + (title.isEmpty ? Array((text.first ?? images.first)?.words.prefix(5) ?? []) : []) + (images.first?.words ?? [])
         words = Array(Set(title + lines.flatMap(\.words)))
     }
@@ -230,6 +254,8 @@ private struct Asked {
     }
 
     /// Said so often that they hardly tell one note from another.
+    /// A line with one of these replaces what was noted before.
+    static let changes: Set = ["now", "changed", "new", "moved", "updated", "update", "instead", "starting"]
     static let generic: Set = ["number", "code", "id", "no", "ref", "reference"]
     private static let filler: Set = ["the", "a", "an", "my", "our", "of", "for", "is", "are", "was", "does", "do", "did", "what", "whats", "which",
                                       "s", "on", "in", "at", "to", "and", "how", "much", "many", "we", "i", "it", "there", "with", "from", "be",

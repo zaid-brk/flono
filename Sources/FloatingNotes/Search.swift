@@ -32,6 +32,7 @@ func rows(_ query: String, in notes: [Note], _ store: Store, _ reader: Reader) -
         rows += more.filter { !known.contains($0.note.id) }
     }
     add(answers)
+    add(facts.filter { $0.fact?.isNews == true })
     add(found.notes.map { Row(note: $0) })
     if rows.count < 3 { add(facts.filter { $0.answer == nil }) }
     return (rows, found.words.isEmpty ? words : found.words)

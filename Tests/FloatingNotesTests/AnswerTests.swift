@@ -61,6 +61,18 @@ final class AnswerTests: XCTestCase {
         XCTAssertEqual(try ask("garage code").map(\.answer), ["9914"])
     }
 
+    func testAChangedFactGoesBeforeTheOldOne() throws {
+        try add("Gym", "locker combo 14-32-6\nclass is tues 6:15am")
+        XCTAssertEqual(try ask("gym locker combo").first?.answer, "14-32-6")
+        // It does not say locker, so neither is certain.
+        try add("gym update", "combo is now 28-5-19")
+        XCTAssertEqual(try ask("gym locker combo").map(\.note.title), ["gym update", "Gym"])
+        XCTAssertEqual(try ask("gym locker combo").compactMap(\.answer), [])
+        try add("standup", "we push launch to Nov 18")
+        try add("launch", "launch moved again, now Dec 2")
+        XCTAssertEqual(try ask("launch date").first?.answer, "Dec 2")
+    }
+
     func testManyNewNotesAreReadInTheBackground() throws {
         let notes = (0..<300).map { (id: UUID(), page: Page(title: "Note \($0)", text: "garage code \(7000 + $0)", images: [])) }
         let ready = expectation(description: "ready")
