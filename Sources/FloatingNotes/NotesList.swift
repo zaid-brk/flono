@@ -41,16 +41,19 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     let restoreButton = TabButton(), eraseButton = TabButton(), emptyButton = TabButton()
     private let scroll = NSScrollView()
     private var all = [Note]()
-    private(set) var shown = [Note]()
+    private(set) var rows = [Row]()
+    var shown: [Note] { rows.map(\.note) }
     private(set) var kind = Kind.saved
     /// What to point out in the notes shown.
     private(set) var words = [String]()
     /// The words in an image.
     var read: (UUID) -> String? = { _ in nil }
     /// Deleted notes are not in the index, so that list looks through its own notes.
-    var search: ((String, [Note]) -> Found)?
+    var search: ((String, [Note]) -> (rows: [Row], words: [String]))?
     var trash: Bool { kind == .deleted }
-    var choose: ((Note) -> Void)?
+    var choose: ((Row) -> Void)?
+    /// Tests use their own, so they never touch the clipboard.
+    var clipboard = NSPasteboard.general
     var cancel: (() -> Void)?
     var erase: (([Note]) -> Void)?
 
@@ -162,14 +165,21 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         refresh()
     }
 
+    /// Answers can come a moment after the list opens. The selection stays at the top only if it was there.
+    func searchAgain() {
+        if isVisible, !filter.stringValue.isEmpty, table.selectedRow <= 0 { refresh() }
+    }
+
     private func refresh() {
         let color = dots.first { $0.state == .on }?.accent
         let searching = !filter.stringValue.allSatisfy(\.isWhitespace)
-        let found = trash ? nil : search?(filter.stringValue, all)
+        // Before the search, which gives only a few answers.
+        let colored = all.filter { color == nil || $0.accent == color }
+        let found = trash ? nil : search?(filter.stringValue, colored)
         words = found?.words ?? []
         table.rowHeight = words.isEmpty ? Self.row : Self.tallRow
-        shown = (found?.notes ?? matching(all, filter.stringValue))
-            .filter { (color == nil || $0.accent == color) && (kind != .saved || searching || !$0.archived) }
+        rows = (found?.rows ?? matching(colored, filter.stringValue).map { Row(note: $0) })
+            .filter { kind != .saved || searching || !$0.note.archived }
         table.reloadData()
         emptyLabel.stringValue = if all.isEmpty {
             switch kind {
@@ -184,10 +194,10 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         [restoreButton, eraseButton, emptyButton].forEach { $0.isHidden = !buttons }
         [restoreButton, eraseButton].forEach { $0.isEnabled = !shown.isEmpty }
         let below = Self.bottom + (buttons ? Self.footer : 0)
-        let rows = min(max(table.rowHeight * CGFloat(shown.count), Self.row), Self.row * CGFloat(Self.maxRows))
-        let height = Self.top + (trash ? 0 : Self.dotRow) + rows + below
+        let tall = min(max(table.rowHeight * CGFloat(rows.count), Self.row), Self.row * CGFloat(Self.maxRows))
+        let height = Self.top + (trash ? 0 : Self.dotRow) + tall + below
         setFrame(CGRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height), display: true)
-        scroll.frame = CGRect(x: 0, y: below, width: frame.width, height: rows)
+        scroll.frame = CGRect(x: 0, y: below, width: frame.width, height: tall)
         emptyLabel.setFrameOrigin(CGPoint(x: 18, y: below + 8))
         invalidateShadow()
         if shown.isEmpty { announce(emptyLabel.stringValue) } else { select(0) }
@@ -197,7 +207,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         guard shown.indices.contains(row) else { return }
         table.selectRowIndexes([row], byExtendingSelection: false)
         table.scrollRowToVisible(row)
-        announce(describe(shown[row]))
+        announce(describe(rows[row]))
     }
 
     /// Focus stays in the filter, so VoiceOver would not otherwise hear which note is selected.
@@ -238,7 +248,18 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     override func cancelOperation(_ sender: Any?) { cancel?() }
 
     private func pick(_ row: Int) {
-        if shown.indices.contains(row) { choose?(shown[row]) }
+        if rows.indices.contains(row) { choose?(rows[row]) }
+    }
+
+    /// Copies the answer in the selected row and goes back, ready to paste. Text selected in the filter comes first.
+    private func copyAnswer() -> Bool {
+        guard !trash, filter.currentEditor()?.selectedRange.length ?? 0 == 0, rows.indices.contains(table.selectedRow),
+              let answer = rows[table.selectedRow].answer else { return false }
+        clipboard.clearContents()
+        clipboard.setString(answer, forType: .string)
+        announce("Copied")
+        cancel?()
+        return true
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -247,6 +268,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
             cancel?()
             return true
         }
+        if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+           event.charactersIgnoringModifiers == "c", copyAnswer() { return true }
         return performEdit(event) || super.performKeyEquivalent(with: event)
     }
 
@@ -273,19 +296,22 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         return date.formatted(.dateTime.day().month())
     }
 
-    private func describe(_ note: Note) -> String {
-        ([note.heading, note.accent.rawValue] + (note.pinned ? ["Pinned"] : []) + (note.archived ? ["Archived"] : [])
+    private func describe(_ row: Row) -> String {
+        let note = row.note
+        // The answer is what was asked for, so it is heard first.
+        return ((row.answer.map { [$0] } ?? []) + [note.heading, note.accent.rawValue] + (note.pinned ? ["Pinned"] : []) + (note.archived ? ["Archived"] : [])
             + note.tags.map { "tag " + $0 } + [detail(note)]
-            + (words.isEmpty ? [] : [excerpt(of: note, words, read)].compactMap { $0 })).joined(separator: ", ")
+            + (row.answer != nil ? ["Command C copies it"] : words.isEmpty ? []
+                : [row.fact.map { excerpt(of: $0, isClosest: row.isClosest).line } ?? excerpt(of: note, words, read)].compactMap { $0 })).joined(separator: ", ")
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { ListRow() }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-        let note = shown[row]
-        let line = self.words.isEmpty ? nil : excerpt(of: note, self.words, read), tall = tableView.rowHeight
+        let note = rows[row].note, isClosest = rows[row].isClosest, fact = rows[row].fact.map { excerpt(of: $0, isClosest: isClosest) }
+        let line = fact?.line ?? (self.words.isEmpty ? nil : excerpt(of: note, self.words, read)), tall = tableView.rowHeight
         let cell = NSTableCellView(frame: CGRect(x: 0, y: 0, width: frame.width, height: tall))
         // The title and what sits beside it move up to make room for the line below.
         let middle = line == nil ? tall / 2 : tall - 16
@@ -320,14 +346,25 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         if let line {
             let styled = NSMutableAttributedString(string: line, attributes: [
                 .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: cut])
-            for range in matches(of: self.words, in: line) {
+            for range in fact?.answer.map({ [$0] }) ?? matches(of: self.words, in: line) where range.upperBound <= styled.length {
                 styled.addAttributes([.font: NSFont.systemFont(ofSize: 12, weight: .semibold),
                                       .foregroundColor: NSColor.labelColor], range: range)
             }
             let passage = NSTextField(labelWithAttributedString: styled)
             let height = passage.intrinsicContentSize.height
-            passage.frame = CGRect(x: 36, y: 16 - height / 2, width: cell.bounds.width - 18 - 36, height: height)
+            passage.frame = CGRect(x: 36, y: 16 - height / 2, width: cell.bounds.width - 18 - 36 - (fact?.answer == nil ? 0 : 36), height: height)
             parts.append(passage)
+            if fact?.answer != nil {
+                let key = NSTextField(labelWithString: "\u{2318}C")
+                key.font = .systemFont(ofSize: 12)
+                key.textColor = .secondaryLabelColor
+                key.sizeToFit()
+                key.setFrameOrigin(CGPoint(x: cell.bounds.width - 18 - key.frame.width, y: 16 - key.frame.height / 2))
+                // Only the selected row can be copied.
+                key.identifier = ListRow.key
+                key.isHidden = tableView.selectedRow != row
+                parts.append(key)
+            }
         }
         // The row reads as one phrase.
         for part in parts {
@@ -336,13 +373,19 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         }
         cell.setAccessibilityElement(true)
         cell.setAccessibilityRole(.staticText)
-        cell.setAccessibilityLabel(describe(note))
+        cell.setAccessibilityLabel(describe(rows[row]))
         return cell
     }
 }
 
 /// A quiet selection that stays the same whether or not the table has focus.
 private final class ListRow: NSTableRowView {
+    static let key = NSUserInterfaceItemIdentifier("key")
+
+    override var isSelected: Bool {
+        didSet { subviews.flatMap(\.subviews).first { $0.identifier == Self.key }?.isHidden = !isSelected }
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
         NSColor.labelColor.withAlphaComponent(0.12).setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 1), xRadius: 8, yRadius: 8).fill()
