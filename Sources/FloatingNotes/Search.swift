@@ -124,13 +124,15 @@ func place(of words: [String], in string: String) -> NSRange? {
 func picture(of words: [String], in note: Note, _ read: (UUID) -> String?) -> (id: UUID, line: String)? {
     func holdsAll(_ text: String) -> Bool { matches(of: words, in: text).count == words.count }
     guard !words.isEmpty, !note.images.isEmpty, !holdsAll(note.title + "\n" + note.text) else { return nil }
+    let inText = place(of: words, in: note.text) != nil
+    // Words in the title are in view already, so look for the others.
+    let words = inText ? words : words.filter { matches(of: [$0], in: note.title).isEmpty }
     let found = note.images.compactMap { image in
         read(image.id).flatMap { text in
             place(of: words, in: text).map { (image.id, (text as NSString).substring(with: (text as NSString).lineRange(for: $0)), holdsAll(text)) }
         }
     }
     // Some of the words in the text count for more than the same few in an image.
-    let inText = place(of: words, in: note.text) != nil || !matches(of: words, in: note.title).isEmpty
     guard let best = found.first(where: \.2) ?? (inText ? nil : found.first) else { return nil }
     return (best.0, String(best.1.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)))
 }

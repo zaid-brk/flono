@@ -143,6 +143,14 @@ final class Store {
         if version == 0, (try? execute("VACUUM")) != nil, (try? execute("PRAGMA user_version = 1")) != nil { version = 1 }
         // Notes must open even if the index cannot be built. Search then looks through the notes themselves.
         hasIndex = version > 2 || (version > 0 && (try? buildIndex()) != nil)
+        // The triggers of an older index that cannot be replaced would make every save fail.
+        if !hasIndex, version > 1 { try? transaction { try disconnectIndex() } }
+    }
+
+    /// Notes are then saved without the index, and the next launch tries to build a new one.
+    private func disconnectIndex() throws {
+        for name in ["replace", "add", "remove", "seen"] { try execute("DROP TRIGGER IF EXISTS words_\(name)") }
+        try execute("PRAGMA user_version = 1")
     }
 
     /// Only the store queue uses this after launch.
@@ -158,10 +166,7 @@ final class Store {
             // Damage shows up under many codes. These say the disk or another process is at fault, not the index.
             && ![SQLITE_BUSY, SQLITE_LOCKED, SQLITE_FULL, SQLITE_IOERR, SQLITE_READONLY, SQLITE_NOMEM,
                  SQLITE_CANTOPEN, SQLITE_PERM].contains(error.code) {
-            try transaction {
-                for name in ["replace", "add", "remove", "seen"] { try execute("DROP TRIGGER IF EXISTS words_\(name)") }
-                try execute("PRAGMA user_version = 1")
-            }
+            try transaction { try disconnectIndex() }
             hasIndex = false
             // ponytail: SQLite cannot drop an index whose settings are unreadable, and its defensive mode, on by
             // default in macOS, forbids repairing them. Saving works without it and search reads the notes.
@@ -200,7 +205,7 @@ final class Store {
             """
         }
         try transaction {
-            for name in ["replace", "add", "remove", "seen"] { try execute("DROP TRIGGER IF EXISTS words_\(name)") }
+            try disconnectIndex()
             try execute("DROP TABLE IF EXISTS terms")
             try execute("DROP TABLE IF EXISTS words")
             try execute("""
@@ -614,16 +619,15 @@ final class Store {
         }
     }
 
-    /// An image whose words have not been read yet.
-    func unread() throws -> (id: UUID, bytes: Data)? {
-        var found: UUID?
+    /// Images whose words have not been read yet.
+    func unread() throws -> [UUID] {
         try queue.sync {
-            try execute("SELECT id FROM images WHERE id NOT IN (SELECT id FROM seen) LIMIT 1") { stmt in
-                found = sqlite3_column_text(stmt, 0).flatMap { UUID(uuidString: String(cString: $0)) }
+            var found = [UUID]()
+            try execute("SELECT id FROM images WHERE id NOT IN (SELECT id FROM seen)") { stmt in
+                if let id = sqlite3_column_text(stmt, 0).flatMap({ UUID(uuidString: String(cString: $0)) }) { found.append(id) }
             }
+            return found
         }
-        guard let found, let bytes = try image(found) else { return nil }
-        return (found, bytes)
     }
 
     /// Keeps the words of an image, also when there are none, so that it is read only once.

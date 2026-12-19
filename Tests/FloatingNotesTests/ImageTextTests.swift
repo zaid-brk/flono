@@ -49,19 +49,19 @@ final class ImageTextTests: XCTestCase {
     }
 
     func testReadsWordsInAPicture() throws {
-        let text = words(in: try screenshot("Boarding pass\nGate 47 Reykjavik"))
+        let text = try XCTUnwrap(words(in: screenshot("Boarding pass\nGate 47 Reykjavik")))
         XCTAssertTrue(text.contains("Boarding pass"), text)
         XCTAssertTrue(text.contains("47"), text)
         XCTAssertEqual(words(in: try screenshot("")), "")
-        XCTAssertEqual(words(in: Data("not a picture".utf8)), "")
+        XCTAssertNil(words(in: Data("not a picture".utf8)))
     }
 
     func testEveryImageIsReadOnce() throws {
         let id = UUID()
         try store.saveImage(Data("picture".utf8), as: id)
-        XCTAssertEqual(try store.unread()?.id, id)
+        XCTAssertEqual(try store.unread(), [id])
         try store.keep("", readIn: id)
-        XCTAssertNil(try store.unread())
+        XCTAssertEqual(try store.unread(), [])
         XCTAssertEqual(store.words(inImage: id), "")
         // No note has it, so the next launch forgets its words too.
         try store.dropUnusedImages()
@@ -81,6 +81,7 @@ final class ImageTextTests: XCTestCase {
         XCTAssertEqual(try line(trip, "bording"), "Image: Boarding pass")
         XCTAssertEqual(try line(trip, "flights"), "flights")
         XCTAssertEqual(try line(trip, "trip"), "flights")
+        XCTAssertEqual(try line(trip, "trip gate"), "Image: Gate 47 Reykjavik")
         XCTAssertNil(picture(of: [], in: trip) { _ in "Gate" })
     }
 
@@ -144,9 +145,53 @@ final class ImageTextTests: XCTestCase {
         sqlite3_close(db)
         store = try Store(url: url)
         XCTAssertEqual(try store.search([["persimmon"]]), [note.id])
-        let id = try XCTUnwrap(store.unread()?.id)
+        let id = try XCTUnwrap(store.unread().first)
         try store.keep("tiramisu", readIn: id)
         XCTAssertEqual(try store.search([["tiramisu"]]), [note.id])
+    }
+
+    func testDamagedEarlierIndexDoesNotStopSaving() throws {
+        for damage in ["DELETE FROM words_config", "DROP TABLE words_config", "UPDATE words_config SET v = 99"] {
+            var note = try add("Kept", "persimmon", images: ["tiramisu"])
+            let gone = try add("Gone", images: [])
+            store = nil
+            // The shell can switch off the protection that keeps the app from doing this.
+            let shell = Process()
+            shell.executableURL = URL(filePath: "/usr/bin/sqlite3")
+            shell.arguments = [url.path, ".dbconfig defensive off", damage, "PRAGMA user_version = 2"]
+            shell.standardOutput = FileHandle.nullDevice
+            try shell.run()
+            shell.waitUntilExit()
+            XCTAssertEqual(shell.terminationStatus, 0)
+            for text in ["medlar", "quince"] {
+                store = try Store(url: url)
+                note.text = text
+                try store.flush(note)
+                XCTAssertEqual(try store.load().first { $0.id == note.id }?.text, text)
+                XCTAssertEqual(try find(text).notes.map(\.id), [note.id])
+                XCTAssertEqual(try find("tiramisu").notes.map(\.id), [note.id])
+                store = nil
+            }
+            store = try Store(url: url)
+            try store.erase([gone, note])
+            XCTAssertEqual(try store.load(), [])
+            store = nil
+            try FileManager.default.removeItem(at: folder)
+            store = try Store(url: url)
+        }
+    }
+
+    @MainActor func testAnUnreadableImageDoesNotHoldUpTheOthers() throws {
+        _ = NSApplication.shared
+        let bad = UUID(), good = UUID(), app = App()
+        try store.saveImage(Data(), as: bad)
+        try store.saveImage(Data("not a picture".utf8), as: UUID())
+        try store.saveImage(try screenshot("Gate 47"), as: good)
+        app.store = store
+        let end = Date(timeIntervalSinceNow: 15)
+        while store.words(inImage: good) == nil, end > .now { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1)) }
+        XCTAssertEqual(store.words(inImage: good), "Gate 47")
+        XCTAssertEqual(try store.unread().count, 2)
     }
 
     @MainActor func testAppReadsImagesAndOpensAtThem() throws {

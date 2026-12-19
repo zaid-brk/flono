@@ -550,18 +550,24 @@ final class App: NSObject, NSApplicationDelegate {
     // MARK: Images
 
     private var reading = false
+    /// One that cannot be read must not be tried after every write. The next launch tries it again.
+    private var tried = Set<UUID>()
 
     /// Reads the words in new images one at a time, off the main thread. Each takes about a second.
     private func readImages() {
         guard let store, !reading else { return }
         reading = true
+        let tried = tried
         DispatchQueue.global(qos: .utility).async {
-            while let image = try? store.unread() {
-                // If it cannot be kept, the next write to the notes tries again.
-                guard (try? autoreleasepool { try store.keep(words(in: image.bytes), readIn: image.id) }) != nil else { break }
+            let new = ((try? store.unread()) ?? []).filter { !tried.contains($0) }
+            for id in new {
+                autoreleasepool {
+                    if let bytes = try? store.image(id), let words = words(in: bytes) { try? store.keep(words, readIn: id) }
+                }
             }
             DispatchQueue.main.async { [weak self] in
                 self?.reading = false
+                self?.tried.formUnion(new)
                 // A backup may have taken its place meanwhile.
                 if let self, self.store !== store { self.readImages() }
             }
