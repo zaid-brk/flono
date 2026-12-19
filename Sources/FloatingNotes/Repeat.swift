@@ -109,25 +109,33 @@ extension Note {
         guard saved, deleted == nil, let old = reminders, old.contains(where: { $0.repeats != nil }) else { return }
         let body = NSMutableString(string: text), own = Set(old.filter { $0.repeats != nil }.compactMap(\.item))
         let clock = Clock.reading(at: now, in: zone)
+        var reopened = Set<UUID>()
         func passed(_ reading: Date) -> Bool { Clock.moment(of: reading, in: zone) <= now }
         reminders = old.map { reminder in
             guard var rule = reminder.repeats else { return reminder }
             // An item with its own rounds does not follow those of the note.
             let boxes = (format?.items ?? []).filter {
                 reminder.item == nil ? rule.fresh && !own.contains($0.id) : $0.id == reminder.item
-            }.map(\.at).filter { Self.isBox(body, $0) }
-            var done: Bool {
-                !boxes.isEmpty && boxes.allSatisfy { body.substring(with: NSRange(location: $0, length: 1)) == String(Mark.done.rawValue) }
+            }.filter { Self.isBox(body, $0.at) }
+            func isDone(_ box: Format.Item) -> Bool {
+                body.substring(with: NSRange(location: box.at, length: 1)) == String(Mark.done.rawValue)
             }
+            var done: Bool { !boxes.isEmpty && boxes.allSatisfy(isDone) }
             func open() {
-                for at in boxes { body.replaceCharacters(in: NSRange(location: at, length: 1), with: String(Mark.open.rawValue)) }
+                for box in boxes where isDone(box) {
+                    body.replaceCharacters(in: NSRange(location: box.at, length: 1), with: String(Mark.open.rawValue))
+                    reopened.insert(box.id)
+                }
             }
+            // A clock that was wrong for a while may have moved these too far ahead.
+            rule.next = rule.next.map { min($0, rule.after(rule.after(clock))) }
             if let next = rule.next {
                 if passed(next) {
                     (rule.round, rule.next) = (next, nil)
                     open()
                 } else if !done { rule.next = nil }
             }
+            if rule.next == nil { rule.round = min(rule.round, rule.after(clock)) }
             if rule.next == nil, reminder.item == nil || !done {
                 while case let later = rule.after(rule.round), passed(later) { rule.round = later }
                 if reminder.item == nil, passed(rule.round), rule.opened != rule.round {
@@ -141,6 +149,8 @@ extension Note {
             }
             return Reminder(item: reminder.item, due: Clock.moment(of: rule.next ?? rule.round, in: zone), repeats: rule)
         }
+        // Checking an item ended its one-time reminder. A fresh list must not bring back one that has passed.
+        reminders?.removeAll { $0.repeats == nil && $0.due <= now && $0.item.map(reopened.contains) == true }
         if text != body as String { text = body as String }
     }
 }

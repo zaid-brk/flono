@@ -177,13 +177,49 @@ final class RepeatTests: XCTestCase {
         note.settle()
         let due = try XCTUnwrap(note.due.first), names = due.rounds.map(\.id)
         XCTAssertEqual(Set(names).count, 9)
-        XCTAssertEqual(Alerts.changes([], due.rounds).add.count, 8)
+        XCTAssertEqual(Alerts.changes([], [due]).add.count, 8)
         // Once checked, the alert for this round goes and the others stay.
         note.text = checkedEggs
         note.settle()
-        let (cancel, add) = Alerts.changes(Set(names), note.due.flatMap(\.rounds))
+        let (cancel, add) = Alerts.changes(Set(names), note.due)
         XCTAssertEqual(cancel, [due.id])
         XCTAssertEqual(add.count, 1)
+        // Many daily ones leave room for a single one far away, and the total stays within what macOS keeps.
+        let daily = (0..<20).map { _ in Due(note: UUID(), item: nil, date: due.date, words: "", repeats: due.repeats) }
+        let far = Due(note: UUID(), item: nil, date: Date(timeIntervalSinceNow: 90 * 86400), words: "")
+        let all = Alerts.changes([], daily + [far]).add
+        XCTAssertEqual(all.count, 64)
+        XCTAssertTrue(all.contains(far))
+    }
+
+    func testFreshListLeavesOldRemindersEnded() {
+        var daily = rule(.day, "2026-12-19 08:00")
+        daily.fresh = true
+        var note = list(daily, whole: true)
+        note.text = checkedEggs
+        let past = Reminder(item: eggs, due: moment("2026-12-10 08:00")), ahead = Reminder(item: eggs, due: moment("2026-12-30 08:00"))
+        let unfinished = Reminder(item: milk, due: moment("2026-12-10 08:00"))
+        note.reminders? += [past, ahead, unfinished]
+        note.settle(now: moment("2026-12-19 08:00"), in: newYork)
+        XCTAssertEqual(note.text, open)
+        XCTAssertEqual(note.reminders?.dropFirst(), [ahead, unfinished])
+    }
+
+    func testClockPutBackAfterBeingWrong() {
+        let now = moment("2026-12-19 12:00"), wrong = moment("2027-12-19 12:00")
+        for text in [open, checkedEggs] {
+            var note = list(rule(.day, "2026-12-19 09:00"))
+            note.text = text
+            note.settle(now: now, in: newYork)
+            note.settle(now: wrong, in: newYork)
+            note.text = text
+            note.settle(now: wrong, in: newYork)
+            note.settle(now: now, in: newYork)
+            XCTAssertLessThan(note.reminders![0].due.timeIntervalSince(now), 2 * 86400)
+            let again = note
+            note.settle(now: now, in: newYork)
+            XCTAssertEqual(note, again)
+        }
     }
 
     func testLabels() {
@@ -244,6 +280,53 @@ final class RepeatTests: XCTestCase {
         panel.undoManager(for: panel.editor)?.undo()
         XCTAssertTrue(panel.flush())
         XCTAssertLessThan(try XCTUnwrap(panel.note.due.first).date, .now)
+    }
+
+    @MainActor func testResetWaitsForAnInputMethod() throws {
+        let (_, panel) = try launch(waiting())
+        // Opening does not settle, so the round is still waiting.
+        XCTAssertEqual(panel.editor.string, checkedEggs)
+        let end = panel.editor.string.utf16.count
+        panel.editor.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: end, length: 0))
+        panel.settleReminders()
+        XCTAssertTrue(panel.flush())
+        XCTAssertTrue(panel.editor.hasMarkedText())
+        panel.editor.insertText("\u{4F60}", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(panel.flush())
+        XCTAssertEqual(panel.editor.string, open + "\u{4F60}")
+        XCTAssertEqual(panel.note.text, panel.editor.string)
+    }
+
+    @MainActor func testPickerKeepsTheThirtyFirstAndStartsTomorrow() throws {
+        _ = NSApplication.shared
+        let picker = ReminderPicker(), calendar = Calendar.current
+        defer { picker.orderOut(nil) }
+        // Now and due in February, so that the 31st is due on the 28th.
+        let now = calendar.date(from: DateComponents(year: 2030, month: 2, day: 10, hour: 12))!
+        var monthly = rule(.month, "2029-12-31 09:00")
+        monthly.round = at("2030-02-28 09:00")
+        picker.show("a", Reminder(due: Clock.moment(of: monthly.round), repeats: monthly), at: picker.frame, now: now)
+        XCTAssertEqual(picker.reminder.repeats?.start, monthly.start)
+        picker.time.dateValue = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: picker.time.dateValue)!
+        var set = try XCTUnwrap(picker.reminder.repeats)
+        XCTAssertEqual([set.round, set.after(set.round)], [at("2030-02-28 10:00"), at("2030-03-31 10:00")])
+        picker.rhythm.selectItem(withTag: 4)
+        picker.count.integerValue = 2
+        picker.rhythmChanged()
+        set = try XCTUnwrap(picker.reminder.repeats)
+        XCTAssertEqual([set.round, set.after(set.after(set.round))], [at("2030-02-28 10:00"), at("2030-06-30 10:00")])
+        XCTAssertEqual(set.start, at("2029-12-31 10:00"))
+
+        picker.show("a", nil, at: picker.frame)
+        let past = Date(timeIntervalSinceNow: -120)
+        picker.day.minDate = nil
+        (picker.day.dateValue, picker.time.dateValue) = (past, past)
+        picker.changed()
+        XCTAssertFalse(picker.setButton.isEnabled)
+        picker.rhythm.selectItem(withTag: 1)
+        picker.rhythmChanged()
+        XCTAssertTrue(picker.setButton.isEnabled)
+        XCTAssertEqual(picker.reminder.due.timeIntervalSince(past), 86400, accuracy: 3700)
     }
 
     @MainActor func testClosedNotesResetInTheStore() throws {

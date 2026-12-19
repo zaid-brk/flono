@@ -74,11 +74,14 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         center.delegate = self
     }
 
-    /// Alerts to cancel and reminders to add. One that is due stays, as macOS may be about to show it after sleep.
+    /// Alerts to cancel and to add. One that is due stays, as macOS may be about to show it after sleep.
     nonisolated static func changes(_ held: Set<String>, _ due: [Due], now: Date = .now) -> (cancel: [String], add: [Due]) {
-        let wanted = Set(due.map(\.id))
-        // ponytail: macOS may keep only the 64 soonest, as iOS does. Later ones are added as these pass.
-        let next = due.filter { $0.date > now }.sorted { $0.date < $1.date }.prefix(64)
+        let rounds = due.map { $0.rounds.filter { $0.date > now } }
+        // ponytail: macOS may keep only the 64 soonest, as iOS does. Others are added as these pass. Every reminder
+        // gets its first alert before any gets a second, or daily ones would push out one that is weeks away.
+        let first = rounds.compactMap(\.first).sorted { $0.date < $1.date }.prefix(64)
+        let next = first + rounds.flatMap { $0.dropFirst() }.sorted { $0.date < $1.date }.prefix(64 - first.count)
+        let wanted = Set(next.map(\.id) + due.filter { $0.date <= now }.map(\.id))
         return (held.subtracting(wanted).sorted(), next.filter { !held.contains($0.id) })
     }
 
@@ -89,7 +92,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         work = Task { [center, work] in
             await work?.value
             var status = await center.notificationSettings().authorizationStatus
-            if status == .notDetermined, due.contains(where: { $0.date > .now }) {
+            if status == .notDetermined, due.contains(where: { $0.repeats != nil || $0.date > .now }) {
                 _ = try? await center.requestAuthorization(options: [.alert, .sound])
                 status = await center.notificationSettings().authorizationStatus
             }
@@ -281,9 +284,22 @@ final class ReminderPicker: FloatingPanel, NSWindowDelegate, NSTextFieldDelegate
         }
         // With the same date and rhythm, keep counting from the old start. It may be on the 31st.
         if let old, date == offered, rule.sameRhythm(as: old) { rule.start = old.start }
-        rule.round = rule.after(start.addingTimeInterval(-1))
+        if let old, let anchor = monthAnchor(old, rule) { rule.start = anchor }
+        // Daily at 8:00, set in the afternoon, starts tomorrow.
+        rule.round = rule.after(max(start.addingTimeInterval(-1), Clock.reading(at: .now)))
         rule.fresh = !fresh.isHidden && fresh.state == .on
         return Reminder(due: Clock.moment(of: rule.round), repeats: rule)
+    }
+
+    /// A monthly reminder from the 31st, changed while it is due on the 28th, still belongs to the 31st. Looks back
+    /// for a month that has that day and leads to the chosen one.
+    private func monthAnchor(_ old: Repeat, _ rule: Repeat) -> Date? {
+        let calendar = Clock.calendar, wanted = calendar.component(.day, from: old.start)
+        let day = calendar.component(.day, from: rule.start)
+        guard old.unit == .month, rule.unit == .month, wanted > day, Calendar.current.isDate(date, inSameDayAs: offered) else { return nil }
+        let first = rule.start.addingTimeInterval(Double(1 - day) * 86400)
+        return (1...48).lazy.map { calendar.date(byAdding: .month, value: -$0 * max(1, rule.every), to: first)! }
+            .first { calendar.range(of: .day, in: .month, for: $0)!.count >= wanted }?.addingTimeInterval(Double(wanted - 1) * 86400)
     }
 
     private var number: Int { min(99, max(1, count.integerValue)) }
@@ -321,15 +337,19 @@ final class ReminderPicker: FloatingPanel, NSWindowDelegate, NSTextFieldDelegate
         makeFirstResponder(time)
     }
 
-    @objc func changed() { setButton.isEnabled = date > .now }
-    @objc func rhythmChanged() { layout() }
+    @objc func changed() { setButton.isEnabled = reminder.due > .now }
+    @objc func rhythmChanged() {
+        layout()
+        changed()
+    }
     @objc private func stepped() { count.integerValue = stepper.integerValue }
     func controlTextDidChange(_ notification: Notification) { stepper.integerValue = number }
     func controlTextDidEndEditing(_ notification: Notification) { count.integerValue = number }
 
     @objc func setPressed() {
         // It may have passed while the picker was open.
-        guard date > .now else { return changed() }
+        let reminder = reminder
+        guard reminder.due > .now else { return changed() }
         finish(reminder)
     }
     @objc func clearPressed() { finish(nil) }

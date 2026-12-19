@@ -470,7 +470,7 @@ final class App: NSObject, NSApplicationDelegate {
             guard let due = try? store.due() else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.store === store else { return }
-                self.alerts?.match(due.flatMap(\.rounds))
+                self.alerts?.match(due)
                 self.panels.forEach { $0.showReminders() }
                 self.nextDue?.invalidate()
                 guard let next = due.flatMap(\.rounds).map(\.date).filter({ $0 > .now }).min() else { return }
@@ -632,7 +632,7 @@ final class App: NSObject, NSApplicationDelegate {
         guard let alerts, let store, let due = try? store.due() else { return .terminateNow }
         // A reminder set just now must reach macOS first. An unanswered permission question must not block quitting.
         // Both ways out need the main queue, so never call terminate from a block on it.
-        alerts.match(due.flatMap(\.rounds))
+        alerts.match(due)
         var waiting = true
         let quit = { if waiting { waiting = false; sender.reply(toApplicationShouldTerminate: true) } }
         Task { await alerts.settle(); quit() }

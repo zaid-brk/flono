@@ -339,6 +339,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
     /// Opens the boxes of a round that has come, and writes that down.
     func settleReminders() {
+        // Changing the text would break off a word that an input method is still composing. Its next write settles.
+        guard !editor.hasMarkedText() else { return }
         var settled = current
         settled.settle()
         guard settled.text != editor.string || settled.reminders != note.reminders else { return }
@@ -670,6 +672,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     private func snapshot() {
         pending?.invalidate()
         note = current
+        guard !editor.hasMarkedText() else { return }
         note.settle()
         if note.text != editor.string { editor.open(note.format?.items.map(\.id).filter { !note.isDone($0) } ?? []) }
     }
