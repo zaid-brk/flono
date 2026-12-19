@@ -570,7 +570,7 @@ private func replacement(of old: NSRange, in line: String, _ asked: Asked) -> Re
     let shape: Shape? = isDate ? .date : value.contains(where: { "$\u{20AC}\u{A3}".contains($0) }) ? .money : asked.shape == .code ? nil : asked.shape
     let hits = shape.map { $0.all(in: after).map(\.range) } ?? []
     // "Moved to 3pm to 4pm" gives a range, so its second "to" is not a change.
-    var isRange = before.last == "to"
+    var isRange = isDate && before.last == "to" && after.hasPrefix(" to ")
     var isMoving = !moving.isDisjoint(with: before), hasCue = false, isClear = true, start = after.startIndex
     while let first = after[start...].firstIndex(where: { !" ,;.()".contains($0) }) {
         let end = after[first...].firstIndex(of: " ") ?? after.endIndex, token = String(after[first..<end]), words = split(token)
