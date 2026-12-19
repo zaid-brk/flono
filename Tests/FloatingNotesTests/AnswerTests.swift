@@ -337,6 +337,31 @@ final class AnswerTests: XCTestCase {
         XCTAssertTrue(panel.editor.visibleRect.contains(try XCTUnwrap(panel.editor.pictures.first).frame))
     }
 
+    @MainActor func testPullGivesTheKeyboardBackToTheNoteItCameFrom() throws {
+        _ = NSApplication.shared
+        let app = App(), suite = UUID().uuidString
+        app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        app.store = store
+        let note = try add("Home", "garage code 7730")
+        app.open(note)
+        let panel = try XCTUnwrap(app.panels.first)
+        defer {
+            app.list.orderOut(nil)
+            app.picker.orderOut(nil)
+            panel.orderOut(nil)
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        for (name, before) in [("note", {}), ("list", { app.showList() }), ("archived", { app.showList(); app.showArchived() }),
+                               ("picker", { panel.askForReminder?(nil) })] as [(String, () -> Void)] {
+            panel.makeKeyAndOrderFront(nil)
+            before()
+            app.togglePull()
+            XCTAssertTrue(app.list.isKeyWindow, name)
+            app.togglePull()
+            XCTAssertTrue(panel.isKeyWindow, name)
+        }
+    }
+
     func testPullShowsEveryAnswerBeforeTitles() throws {
         try add("Flight confirmation", "Flight QR704, confirmation QX7RTL, seat 12A\nFlight BA12, confirmation ZZ9PQR, seat 3C")
         try add("Oslo trip", "Flight SK45, confirmation MM4WXY")

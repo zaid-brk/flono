@@ -366,6 +366,9 @@ final class App: NSObject, NSApplicationDelegate {
         present(.pull)
     }
 
+    /// The note the list was opened from, which gets the keyboard back.
+    private weak var listOrigin: Panel?
+
     private func present(_ kind: NotesList.Kind) {
         let trash = kind == .deleted
         let notes: [Note]
@@ -378,9 +381,11 @@ final class App: NSObject, NSApplicationDelegate {
             case .deleted: try deletedNotes()
             }
         } catch { return show(error) }
-        // A search in the cheat sheet has the keyboard only for a moment, so the note is still the one in use.
-        let origin = panels.first { $0.isKeyWindow }
-            ?? (cheatSheet.isKeyWindow ? lastFocused.flatMap { $0.isVisible ? $0 : nil } : nil)
+        // The cheat sheet and the reminder picker have the keyboard only for a moment, so the note is still the one in use.
+        // So does a list that turns into another one.
+        let origin = list.isKeyWindow ? listOrigin : panels.first { $0.isKeyWindow }
+            ?? (cheatSheet.isKeyWindow || picker.isKeyWindow ? lastFocused.flatMap { $0.isVisible ? $0 : nil } : nil)
+        listOrigin = origin
         let layout = placement
         let size = NotesList.fullSize(kind)
         let around = origin?.settledFrame ?? layout.fallback
