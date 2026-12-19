@@ -11,11 +11,14 @@ struct Page: Equatable {
 struct Fact: Equatable {
     let value: String
     let line: String
+    /// Where the value is in the line, and the line in the text of the note or image.
+    let range: NSRange
+    let start: Int
     let note: Int
     /// Which of the note's images it is in, if it is not in the text.
     let image: Int?
     /// Every word asked for stands close to the value. Otherwise this is only one of the closest lines.
-    let isAnswer: Bool
+    var isAnswer: Bool
     /// It may replace an answer that was noted before, which is then no longer certain.
     var isNews = false
 }
@@ -42,7 +45,14 @@ final class Reader {
         guard !isPreparing else { return }
         let ids = Set(notes.map(\.id))
         kept.pages = kept.pages.filter { ids.contains($0.key) }
-        guard notes.lazy.filter({ self.kept.pages[$0.id]?.page != $0.page }).prefix(100).count == 100 else { return }
+        // About what can be read between two keys.
+        var count = 0, size = 0
+        for (id, page) in notes where kept.pages[id]?.page != page {
+            count += 1
+            size += page.text.utf8.count + page.images.reduce(0) { $0 + $1.utf8.count }
+            if count >= 100 || size >= 50_000 { break }
+        }
+        guard count >= 100 || size >= 50_000 else { return }
         isPreparing = true
         var copy = kept
         DispatchQueue.global(qos: .userInitiated).async {
@@ -109,7 +119,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
         return log(1 + Double(notes.count) / Double(max(count, 1))) * (Asked.generic.contains(term) ? 0.3 : 1)
     }
     let whole = weights.reduce(0, +)
-    let changes = Set(Asked.changes.compactMap(vocabulary.known))
+    let changes = Set(Asked.changes.compactMap(vocabulary.known)), moves = Set(Asked.moves.compactMap(vocabulary.known))
     var found = [(fact: Fact, score: Double, isNews: Bool)]()
     var promising = [(index: Int, anywhere: [Double], score: Double)]()
     for (index, note) in notes.enumerated() {
@@ -123,11 +133,12 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
         let note = notes[index]
         let heading = tables.indices.map { meets($0, note.heading) }, title = tables.indices.map { meets($0, note.title) }
         let covered = tables.indices.reduce(0) { $0 + (anywhere[$1] >= 0.6 ? weights[$1] : 0) } / whole
-        let isNewNote = note.title.contains(where: changes.contains)
+        let isNewNote = note.title.contains(where: moves.contains)
         let inLines = note.lines.map { line in tables.indices.map { meets($0, line.words) } }
         for (number, line) in note.lines.enumerated() {
             // A settings screen has the label on the line above.
             let hasLabel = number > 0 && note.lines[number - 1].image == line.image && note.lines[number - 1].isLabel
+            let isMoved = isNewNote || line.words.contains(where: moves.contains)
             for clause in line.clauses {
                 let inClause = tables.indices.map { meets($0, clause.words) }
                 var score = 0.0, isNear = true, isSaid = false
@@ -140,7 +151,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
                     if max(inClause[i], above, inLines[number][i], title[i]) < 0.6 { isNear = false }
                     if max(inClause[i], above, inLines[number][i]) >= 0.6 { isSaid = true }
                 }
-                guard let value = answer(in: clause, of: line.text, asked, hasLabel: hasLabel && inLines[number - 1].contains { $0 > 0 }, isAsked: isAsked) else { continue }
+                let value = answer(in: clause, of: line.text, asked, hasLabel: hasLabel && inLines[number - 1].contains { $0 > 0 }, isAsked: isAsked)
                 // In "sertraline 50mg, refill thru March, rx 8802146" the first number is not what "sertraline refill" asks for.
                 let subject = asked.terms.indices.last { !Asked.generic.contains(asked.terms[$0]) && inLines[number][$0] >= 0.6 }
                 // A password has its own label beside the one for the network.
@@ -151,8 +162,10 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
                 let hasCode = !asked.terms.contains("code") || (line.words + (hasLabel ? note.lines[number - 1].words : [])).contains { codes[$0] > 0 }
                 let isAnswer = isNear && fits && hasCode && isOwn && !value.isUnsure && (isSaid || asked.shape?.isDistinct == true)
                 score = score / whole + (fits ? 0.25 : 0) + (value.isNext ? 0.1 : 0) + (value.isExact ? 0.1 : 0)
-                found.append((Fact(value: value.text, line: line.text, note: index, image: line.image, isAnswer: isAnswer), score,
-                              fits && covered >= 0.5 && (isNewNote || clause.words.contains(where: changes.contains))))
+                found.append((Fact(value: (clause.text as NSString).substring(with: value.range), line: line.text,
+                                   range: NSRange(location: clause.start + value.range.location, length: value.range.length), start: line.start,
+                                   note: index, image: line.image, isAnswer: isAnswer), score,
+                              fits && covered >= 0.5 && (isMoved || clause.words.contains(where: changes.contains))))
             }
         }
     }
@@ -160,19 +173,19 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
     func rank(_ item: (fact: Fact, score: Double, isNews: Bool)) -> Double { item.score + (item.fact.isAnswer ? 0.05 : 0) }
     let ranked = found.enumerated().sorted { (rank($0.element), -$0.offset) > (rank($1.element), -$1.offset) }.map(\.element)
     var seen = Set<String>()
-    var best = ranked.filter { $0.score >= 0.55 && seen.insert("\($0.fact.note) \($0.fact.line)").inserted }
+    var best = ranked.filter { $0.score >= 0.55 && seen.insert("\($0.fact.note) \($0.fact.image ?? -1) \($0.fact.start)").inserted }
     // "The combo is now 28-5-19" goes before an old combo. If it misses a word that was asked for, nothing is certain.
     let values = Set(best.filter { $0.fact.isAnswer && !$0.isNews }.map(\.fact.value))
-    if let news = best.first(where: { $0.isNews && $0.fact.isAnswer }) ?? best.first(where: \.isNews), !values.isEmpty, !values.contains(news.fact.value) {
-        if !news.fact.isAnswer {
-            best = best.map { item in
-                let fact = item.fact
-                return (Fact(value: fact.value, line: fact.line, note: fact.note, image: fact.image, isAnswer: false), item.score, item.isNews)
-            }
-        }
-        best.removeAll { $0.fact == news.fact }
-        let first = Fact(value: news.fact.value, line: news.fact.line, note: news.fact.note, image: news.fact.image, isAnswer: news.fact.isAnswer, isNews: true)
-        best.insert((first, news.score, true), at: 0)
+    if let at = best.firstIndex(where: { $0.isNews && $0.fact.isAnswer }) ?? best.firstIndex(where: \.isNews),
+       !values.isEmpty, !values.contains(best[at].fact.value) {
+        var news = best.remove(at: at)
+        news.fact.isNews = true
+        for i in best.indices { best[i].fact.isAnswer = false }
+        best.insert(news, at: 0)
+    }
+    // An answer that fits much worse than the best one is to something else.
+    if let top = best.first(where: \.fact.isAnswer)?.score {
+        for i in best.indices where best[i].score < top - 0.12 { best[i].fact.isAnswer = false }
     }
     let shown = best.prefix(limit).map(\.fact)
     return shown.filter(\.isAnswer) + shown.filter { !$0.isAnswer }
@@ -181,9 +194,11 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
 // MARK: Reading notes
 
 private struct Parts {
-    struct Clause { let text: String, words: [Int], pieces: [(text: String, words: [Int])] }
+    struct Piece { let text: String, range: NSRange, words: [Int] }
+    /// A piece of a line. Ranges in it count from its start, and that from the start of the line.
+    struct Clause { let text: String, start: Int, words: [Int], pieces: [Piece] }
     struct Line {
-        let text: String, words: [Int], clauses: [Clause], image: Int?
+        let text: String, start: Int, words: [Int], clauses: [Clause], image: Int?
         var isLabel: Bool { words.count <= 2 && !text.contains(where: \.isNumber) }
     }
     let title: [Int], heading: [Int], lines: [Line], words: [Int]
@@ -191,12 +206,18 @@ private struct Parts {
     init(_ page: Page, _ vocabulary: inout Vocabulary) {
         func numbers(_ text: String) -> [Int] { split(text).map { vocabulary.number($0) } }
         func read(_ text: String, _ image: Int?) -> [Line] {
-            text.components(separatedBy: .newlines).filter { !$0.allSatisfy(\.isWhitespace) }.map { line in
-                let parts = clauses(of: line).map { clause in
-                    let pieces = clause.split(separator: " ").map { (text: String($0), words: numbers(String($0))) }
-                    return Clause(text: clause, words: pieces.flatMap(\.words), pieces: pieces)
+            var start = 0
+            return text.components(separatedBy: .newlines).compactMap { line in
+                defer { start += line.utf16.count + 1 }
+                guard !line.allSatisfy(\.isWhitespace) else { return nil }
+                let parts = clauses(of: line).map { range in
+                    let clause = (line as NSString).substring(with: range)
+                    let pieces = clause.split(separator: " ").map { piece in
+                        Piece(text: String(piece), range: NSRange(piece.startIndex..<piece.endIndex, in: clause), words: numbers(String(piece)))
+                    }
+                    return Clause(text: clause, start: range.location, words: pieces.flatMap(\.words), pieces: pieces)
                 }
-                return Line(text: line, words: parts.flatMap(\.words), clauses: parts, image: image)
+                return Line(text: line, start: start, words: parts.flatMap(\.words), clauses: parts, image: image)
             }
         }
         let text = read(page.text, nil), images = page.images.enumerated().flatMap { read($1, $0) }
@@ -208,15 +229,21 @@ private struct Parts {
     }
 }
 
+private let separator = try! NSRegularExpression(pattern: #",\s|;\s|\s/\s|[.!?]{1,9}\s|\s-\s|\s\("#)
+private let shortened = try! NSRegularExpression(pattern: #"\b(?:no|dr|mr|mrs|ms|st|ext|prof|approx)\.\s"#, options: .caseInsensitive)
+
 /// The parts of a line that each say one thing. An address keeps its comma, and "No. 5" its full stop.
-private func clauses(of line: String) -> [String] {
-    var line = line
-    if line.contains(". ") { line = line.replacingOccurrences(of: #"\b(no|dr|mr|mrs|ms|st|ext|prof|approx)\.\s"#, with: "$1.\u{1}", options: [.regularExpression, .caseInsensitive]) }
-    if line.contains(", "), line.contains(where: \.isNumber), let address = Shape.address.first(in: line) {
-        line = line.replacingOccurrences(of: address, with: address.replacingOccurrences(of: ", ", with: ",\u{1}"))
+private func clauses(of line: String) -> [NSRange] {
+    let text = line as NSString, whole = NSRange(location: 0, length: text.length)
+    var kept = line.contains(". ") ? shortened.matches(in: line, range: whole).map(\.range) : []
+    if line.contains(", "), line.contains(where: \.isNumber), let address = Shape.address.all(in: line).first { kept.append(address.range) }
+    var found = [NSRange](), start = 0
+    for cut in separator.matches(in: line, range: whole).map(\.range) where !kept.contains(where: { NSIntersectionRange($0, cut).length > 0 }) {
+        found.append(NSRange(location: start, length: cut.location - start))
+        start = cut.upperBound
     }
-    return line.replacingOccurrences(of: #",\s|;\s|\s/\s|[.!?]+\s|\s-\s|\s\("#, with: "\n", options: .regularExpression)
-        .components(separatedBy: "\n").map { $0.replacingOccurrences(of: "\u{1}", with: " ") }.filter { !$0.isEmpty }
+    found.append(NSRange(location: start, length: text.length - start))
+    return found.filter { $0.length > 0 }
 }
 
 private func split(_ text: String) -> [String] {
@@ -248,14 +275,17 @@ private struct Asked {
             }
             terms.append(word)
         }
+        // Nearly every note says only "plate".
+        if terms.contains("plate") { terms.removeAll { ["license", "licence"].contains($0) } }
         // A network's name and password share a line, which may say only "wifi".
         if terms.contains(where: { ["wifi", "wlan"].contains($0) }) { terms.removeAll { secretWords.contains($0) && !["wifi", "wlan"].contains($0) } }
         if query.range(of: "how much", options: .caseInsensitive) != nil { shape = .money }
     }
 
+    /// Beside a value, these say that it replaces what was noted before. The second ones do so anywhere in a line or title.
+    static let changes: Set = ["now", "new", "instead", "starting", "actually"]
+    static let moves: Set = ["changed", "moved", "updated", "update", "pushed", "rescheduled", "postponed", "switched", "replaced"]
     /// Said so often that they hardly tell one note from another.
-    /// A line with one of these replaces what was noted before.
-    static let changes: Set = ["now", "changed", "new", "moved", "updated", "update", "instead", "starting"]
     static let generic: Set = ["number", "code", "id", "no", "ref", "reference"]
     private static let filler: Set = ["the", "a", "an", "my", "our", "of", "for", "is", "are", "was", "does", "do", "did", "what", "whats", "which",
                                       "s", "on", "in", "at", "to", "and", "how", "much", "many", "we", "i", "it", "there", "with", "from", "be",
@@ -290,17 +320,17 @@ private enum Shape: CaseIterable {
         let (clock, month, weekday) = (Self.clock, Self.month, Self.weekday)
         let after = "(?:,?\\s(?:at\\s)?\(clock))?"
         return switch self {
-        case .email: [#"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"#]
+        case .email: [#"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}"#]
         case .phone: [#"(?:\+\d{1,3}\s?)?\(?\d{2,4}\)?[\s.-]\d{3}[\s.-]\d{3,4}\b"#, #"\b\d{3}[.-]\d{4}\b"#]
         case .address: [#"\d+[a-z]?\s(?:[\w']+\s){1,3}(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd|way|court|ct|square|sq|place|pl|terrace|close|row)\b(?:,\s(?-i:[A-Z][a-z]+))?"#,
-                        #"(?:rua|rue|via|calle|avenida|avenue|plaza|piazza)\s(?:[\w']+\s){1,4}\d+"#, #"[\w]+(?:strasse|stra\u00dfe|weg|straat)\s\d+"#]
+                        #"(?:rua|rue|via|calle|avenida|avenue|plaza|piazza)\s(?:[\w']+\s){1,4}\d+"#, #"\b\w{1,40}(?:strasse|stra\u00dfe|weg|straat)\s\d+"#]
         case .date: ["(?:\\b\(weekday),?\\s)?\\b(?:\(month)\\s\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s\(month)\\b(?:\\s\\d{4})?|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?)\(after)",
                      "\\b\(month)\\s\\d{4}\\b", "\\b\(weekday)\\b\(after)", #"\b\d{1,2}(?:st|nd|rd|th)\b"#, clock]
         case .time: ["(?:\\b\(weekday)\\s)?\(clock)"]
-        case .link: [#"https?://\S+|www\.\S+"#, #"\b[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|io|app|dev|example)\b\S*"#]
+        case .link: [#"https?://\S+|www\.\S+"#, #"\b[\w-]{1,63}(?:\.[\w-]{1,63}){0,4}\.(?:com|org|net|io|app|dev|example)\b\S*"#]
         case .temperature: [#"-?\d+\s?°?\s?[cf]\b"#, #"\d+\s?(?:°|degrees)"#]
         case .ip: [#"\b\d{1,3}(?:\.\d{1,3}){3}\b"#]
-        case .money: [#"[$€£]\s?\d[\d,]*(?:\.\d{2})?k?"#, #"\b\d[\d,]*\.\d{2}\b"#, #"\b\d{1,3}(?:,\d{3})+\b"#, #"\b\d{2,5}\b"#]
+        case .money: [#"[$€£]\s?\d[\d,]{0,15}(?:\.\d{2})?k?"#, #"\b\d[\d,]{0,15}\.\d{2}\b"#, #"\b\d{1,3}(?:,\d{3})+\b"#, #"\b\d{2,5}\b"#]
         case .name: [#"(?-i:(?:(?:Dr|Mr|Ms|Mrs|Prof)\.?\s)?[A-Z][a-z]+(?:\s[A-Z][a-z]+)?)"#]
         case .code: []
         }
@@ -310,12 +340,13 @@ private enum Shape: CaseIterable {
         (shape, shape.patterns.map { try! NSRegularExpression(pattern: $0, options: .caseInsensitive) })
     })
 
-    func first(in text: String) -> String? { all(in: text).first?.value }
-
     /// Matches of the most exact pattern that has any.
     func all(in text: String) -> [(value: String, range: NSRange)] {
+        // A pasted log can be one endless line.
+        let part = NSRange(location: 0, length: min((text as NSString).length, 2000))
+        if self == .email, !text.contains("@") { return [] }
         for pattern in Self.compiled[self] ?? [] {
-            let hits = pattern.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length))
+            let hits = pattern.matches(in: text, range: part)
             if !hits.isEmpty { return hits.map { ((text as NSString).substring(with: $0.range), $0.range) } }
         }
         return []
@@ -327,7 +358,7 @@ private enum Shape: CaseIterable {
 /// Words that name the same thing in notes and questions.
 private let alike: [String: Set<Int>] = [
     "password pasword pw pass passcode passphrase", "wifi wlan network ssid wireless router", "code combo combination pin",
-    "confirmation conf booking booked reservation reference ref", "flight fly boarding airline", "plate license licence registration",
+    "confirmation conf booking booked reservation reference ref", "flight fly boarding airline", "plate registration", "license licence", "chip microchip",
     "ein tax taxes", "id member membership", "doctor dr", "deadline due", "due expires expiry", "color colour paint",
     "price cost quote quoted fee charges charge total", "car vehicle auto", "end ends expires until", "apartment flat apt", "number no num",
     "birthday bday born", "appointment appt booked visit", "interest rate apy", "server box", "production prod", "mum mom mums moms mother",
@@ -371,7 +402,7 @@ private func isOneEdit(_ a: String, _ b: String) -> Bool {
 // MARK: Finding the value
 
 private struct Value {
-    let text: String
+    let range: NSRange
     var fits = false
     /// It directly follows a word that was asked for.
     var isNext = false
@@ -385,85 +416,88 @@ private let trimmed = CharacterSet(charactersIn: " :,;.()=")
 private let units: Set = ["psi", "cm", "mm", "m", "km", "kg", "g", "mg", "ml", "l", "c", "f", "am", "pm", "cups", "eggs", "weeks", "days", "hours",
                           "minutes", "lbs", "oz", "apy", "gb", "tb"]
 private let secretWords: Set = ["password", "pasword", "pw", "pass", "passcode", "passphrase", "wifi", "wlan"]
+private let labels: Set = ["is", "was", "number", "no", "code", "id", "address", "until", "on", "at", "the", "combo", "combination", "to", "of", "acct", "conf",
+                           "tracking", "serial", "policy", "booking", "confirmation", "reference", "ref", "pin", "for", "my", "has", "are"]
 
-private func answer(in part: Parts.Clause, of line: String, _ asked: Asked, hasLabel: Bool, isAsked: ([Int]) -> Bool) -> Value? {
-    let clause = part.text, words = part.pieces.map(\.text)
-    let last = part.pieces.lastIndex { isAsked($0.words) }
-    if !secretWords.isDisjoint(with: asked.terms) {
-        return secret(words, clause, line, hasLabel: hasLabel)
-    }
-    if let shape = asked.shape, shape != .code {
-        let hits = shape.all(in: clause)
-        guard !hits.isEmpty else { return fallback(clause) }
-        // The first one after the last word asked for, or else the nearest before it.
-        let start = last.map { (words[...$0].joined(separator: " ") as NSString).length } ?? 0
-        let hit = hits.first { $0.range.location >= start } ?? hits.last!
-        let value = hit.value.trimmingCharacters(in: trimmed)
-        return Value(text: value, fits: true, isNext: last != nil && hit.range.location >= start,
-                     isExact: shape == .money && value.contains { "$€£.,".contains($0) })
-    }
-    let isCode = { (word: String) in word.contains(where: \.isNumber) }
-    if let last {
-        // The unit itself was asked for, as in 34 psi for a pressure.
-        if isCode(words[last]), units.contains(where: { words[last].lowercased().hasSuffix($0) }) {
-            return Value(text: words[last].trimmingCharacters(in: trimmed), fits: true, isNext: true)
-        }
-        if last > 0, units.contains(words[last].lowercased().trimmingCharacters(in: trimmed)), isCode(words[last - 1]) {
-            return Value(text: run(from: last - 1, in: words, after: -1, whole: false), fits: true, isNext: true)
-        }
-        let rest = words[(last + 1)...].drop { split($0).allSatisfy { labels.contains($0) } }
-        if let first = rest.firstIndex(where: isCode), asked.shape == .code || first - rest.startIndex <= 3 {
-            let value = run(from: first, in: words, after: asked.shape == .code ? last : rest.startIndex - 1, whole: asked.shape == nil)
-            // "Midterm 2 moved to Nov 19" does not say that the midterm is 2.
-            let next = (first + 1..<words.count).first { !isCode(words[$0]) && !units.contains(words[$0].lowercased().trimmingCharacters(in: trimmed)) }
-            return Value(text: value, fits: true, isNext: first == rest.startIndex,
-                         isUnsure: asked.shape == nil && next.map { words[$0].first?.isLowercase == true } ?? false)
-        }
-        if asked.shape == .code, let first = words[..<last].lastIndex(where: isCode) {
-            return Value(text: run(from: first, in: words, after: -1, whole: false), fits: true)
-        }
-        if asked.shape == nil, !rest.isEmpty, rest.count <= 6 {
-            // "Teacher: Ms Abernathy" says what it is. "Ask Omar about the lease" only goes on.
-            let isLabel = words[last].hasSuffix(":") || words[last].hasSuffix("=") || ["is", "=", ":"].contains(words[last + 1].lowercased())
-            return Value(text: rest.joined(separator: " ").trimmingCharacters(in: trimmed), fits: true, isNext: true,
-                         isUnsure: !isLabel || line.contains(where: \.isNumber))
-        }
-        // "50mg sertraline" has its value in front.
-        if asked.shape == nil, let first = words[..<last].lastIndex(where: isCode) {
-            return Value(text: run(from: first, in: words, after: -1, whole: false), fits: true)
-        }
-    } else if let first = words.firstIndex(where: isCode), asked.shape == .code || hasLabel {
-        return Value(text: run(from: first, in: words, after: -1, whole: false), fits: true, isNext: hasLabel)
-    }
-    return fallback(clause)
+private func trim(_ range: NSRange, in text: String, _ set: CharacterSet = trimmed) -> NSRange {
+    let text = text as NSString, isOut = { (at: Int) in Unicode.Scalar(text.character(at: at)).map(set.contains) ?? false }
+    var start = range.location, end = range.upperBound
+    while start < end, isOut(start) { start += 1 }
+    while end > start, isOut(end - 1) { end -= 1 }
+    return NSRange(location: start, length: end - start)
 }
 
-private func fallback(_ clause: String) -> Value { Value(text: clause.trimmingCharacters(in: trimmed)) }
-
-private let labels: Set = ["is", "was", "number", "no", "code", "id", "address", "until", "on", "at", "the", "combo", "combination", "to", "of", "acct", "conf", "tracking", "serial", "policy",
-                           "booking", "confirmation", "reference", "ref", "pin", "for", "my", "has", "are"]
-
-/// Digits that belong together, with a unit after them and capitals such as KLM or RX before them.
-private func run(from first: Int, in words: [String], after: Int, whole: Bool) -> String {
-    var start = first, end = first + 1
-    let hasDigit = { (word: String) in word.contains(where: \.isNumber) }
-    while end < words.count, hasDigit(words[end]) || units.contains(words[end].lowercased().trimmingCharacters(in: trimmed)) { end += 1 }
-    while start - 1 > after, whole || (words[start - 1].count <= 5 && words[start - 1].allSatisfy(\.isUppercase)) { start -= 1 }
-    return words[start..<end].joined(separator: " ").trimmingCharacters(in: trimmed)
+private func answer(in clause: Parts.Clause, of line: String, _ asked: Asked, hasLabel: Bool, isAsked: ([Int]) -> Bool) -> Value {
+    let pieces = clause.pieces
+    let nothing = Value(range: trim(NSRange(location: 0, length: (clause.text as NSString).length), in: clause.text))
+    func span(_ first: Int, _ last: Int) -> NSRange { trim(NSUnionRange(pieces[first].range, pieces[last].range), in: clause.text) }
+    let last = pieces.lastIndex { isAsked($0.words) }
+    if !secretWords.isDisjoint(with: asked.terms) { return secret(clause, line, hasLabel: hasLabel) ?? nothing }
+    if let shape = asked.shape, shape != .code {
+        let hits = shape.all(in: clause.text)
+        guard !hits.isEmpty else { return nothing }
+        // The first one after the last word asked for, or else the nearest before it.
+        let start = last.map { pieces[$0].range.upperBound } ?? 0
+        let hit = hits.first { $0.range.location >= start } ?? hits.last!
+        return Value(range: trim(hit.range, in: clause.text), fits: true, isNext: last != nil && hit.range.location >= start,
+                     isExact: shape == .money && hit.value.contains { "$\u{20AC}\u{A3}.,".contains($0) })
+    }
+    guard clause.text.contains(where: \.isNumber) || last != nil else { return nothing }
+    let dates = clause.text.contains(where: \.isNumber) ? Shape.date.all(in: clause.text).map(\.range) : []
+    func date(_ piece: Int) -> NSRange? { dates.first { NSIntersectionRange($0, pieces[piece].range).length > 0 } }
+    func hasDigit(_ piece: Int) -> Bool { pieces[piece].text.contains(where: \.isNumber) }
+    // A day in October is not a code.
+    func isCode(_ piece: Int) -> Bool { hasDigit(piece) && (asked.shape == nil || date(piece) == nil) }
+    func isUnit(_ piece: Int) -> Bool { units.contains(pieces[piece].text.lowercased().trimmingCharacters(in: trimmed)) }
+    /// Digits that belong together, with a unit after them and capitals such as KLM or RX before them. A date stays whole.
+    func run(_ first: Int, after: Int = -1, whole: Bool = false) -> (range: NSRange, end: Int) {
+        if let date = date(first) { return (trim(date, in: clause.text), pieces.lastIndex { $0.range.location < date.upperBound } ?? first) }
+        var start = first, end = first
+        while end + 1 < pieces.count, hasDigit(end + 1) && date(end + 1) == nil || isUnit(end + 1) { end += 1 }
+        while start - 1 > after, whole || (pieces[start - 1].text.count <= 5 && pieces[start - 1].text.allSatisfy(\.isUppercase)) { start -= 1 }
+        return (span(start, end), end)
+    }
+    guard let last else {
+        guard asked.shape == .code || hasLabel, let first = pieces.indices.first(where: isCode) else { return nothing }
+        return Value(range: run(first).range, fits: true, isNext: hasLabel)
+    }
+    // The unit itself was asked for, as in 34 psi for a pressure.
+    if hasDigit(last), units.contains(where: { pieces[last].text.lowercased().hasSuffix($0) }) { return Value(range: span(last, last), fits: true, isNext: true) }
+    if last > 0, isUnit(last), hasDigit(last - 1) { return Value(range: run(last - 1).range, fits: true, isNext: true) }
+    let rest = pieces.indices[(last + 1)...].drop { pieces[$0].text.contains(where: \.isLetter) && split(pieces[$0].text).allSatisfy(labels.contains) }
+    if let first = rest.first(where: isCode), asked.shape == .code || first - rest.startIndex <= 3 {
+        let (range, end) = run(first, after: asked.shape == .code ? last : rest.startIndex - 1, whole: asked.shape == nil)
+        // "Midterm 2 moved to Nov 19" does not say that the midterm is 2.
+        let goesOn = end + 1 < pieces.count && pieces[end + 1].text.first?.isLowercase == true
+        return Value(range: range, fits: true, isNext: first == rest.startIndex, isUnsure: asked.shape == nil && goesOn)
+    }
+    let before = pieces.indices[..<last].last(where: isCode)
+    if asked.shape == .code { return before.map { Value(range: run($0).range, fits: true, isUnsure: last - $0 > 2) } ?? nothing }
+    if !rest.isEmpty, rest.count <= 6 {
+        // "Teacher: Ms Abernathy" says what it is. "Ask Omar about the lease" only goes on.
+        let isLabel = [":", "="].contains { pieces[last].text.hasSuffix($0) } || ["is", "=", ":"].contains(pieces[last + 1].text.lowercased())
+        return Value(range: span(rest.startIndex, rest.endIndex - 1), fits: true, isNext: true, isUnsure: !isLabel || line.contains(where: \.isNumber))
+    }
+    // "50mg sertraline" has its value in front.
+    return before.map { Value(range: run($0).range, fits: true, isUnsure: last - $0 > 2) } ?? nothing
 }
 
 /// A password stands after its label, or second in "name / password".
-private func secret(_ words: [String], _ clause: String, _ line: String, hasLabel: Bool) -> Value {
-    let isLabel = { (word: String) in !secretWords.isDisjoint(with: split(word)) }
-    let isSecret = { (word: String) in word.count >= 4 && (word.contains(where: \.isNumber) || word.dropLast().contains { "-._!@#$%*".contains($0) }) }
-    if let label = words.lastIndex(where: isLabel) {
-        let rest = words[(label + 1)...].drop { ["is", "=", ":", "there", "-"].contains($0.lowercased()) }
-        let isNamed = !secretWords.subtracting(["wifi", "wlan"]).isDisjoint(with: split(words[label]))
+private func secret(_ clause: Parts.Clause, _ line: String, hasLabel: Bool) -> Value? {
+    let pieces = clause.pieces, marks = CharacterSet(charactersIn: ",;=:()")
+    let isLabel = { (piece: Parts.Piece) in !secretWords.isDisjoint(with: split(piece.text)) }
+    let isSecret = { (piece: Parts.Piece) in
+        piece.text.count >= 4 && (piece.text.contains(where: \.isNumber) || piece.text.dropLast().contains { "-._!@#$%*".contains($0) })
+    }
+    if let label = pieces.lastIndex(where: isLabel) {
+        let rest = pieces[(label + 1)...].drop { ["is", "=", ":", "there", "-", "now"].contains($0.text.lowercased()) }
+        let isNamed = !secretWords.subtracting(["wifi", "wlan"]).isDisjoint(with: split(pieces[label].text))
         if let value = rest.first(where: isSecret) ?? (isNamed && rest.count == 1 ? rest.first : nil) {
-            let text = value.trimmingCharacters(in: CharacterSet(charactersIn: ",;=:()"))
-            return Value(text: text, fits: isNamed || !line.contains(" / "), isNext: isNamed)
+            return Value(range: trim(value.range, in: clause.text, marks), fits: isNamed || !line.contains(" / "), isNext: isNamed)
         }
     }
-    if words.count == 1, isSecret(words[0]), hasLabel || line.hasSuffix(" / " + clause) { return Value(text: clause, fits: true, isNext: true) }
-    return fallback(clause)
+    if pieces.count == 1, isSecret(pieces[0]), hasLabel || line.hasSuffix(" / " + clause.text) {
+        return Value(range: trim(pieces[0].range, in: clause.text, marks), fits: true, isNext: true)
+    }
+    return nil
 }

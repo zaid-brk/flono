@@ -48,7 +48,7 @@ final class AnswerTests: XCTestCase {
         try add("Car", "plate KLM 4821")
         let row = try XCTUnwrap(ask("boat plate").first)
         XCTAssertNil(row.answer)
-        let shown = excerpt(of: try XCTUnwrap(row.fact))
+        let shown = excerpt(of: try XCTUnwrap(row.fact), isClosest: row.isClosest)
         XCTAssertEqual(shown.line, "Closest: plate KLM 4821")
         XCTAssertNil(shown.answer)
     }
@@ -72,6 +72,43 @@ final class AnswerTests: XCTestCase {
         try add("launch", "launch moved again, now Dec 2")
         XCTAssertEqual(try ask("launch date").first?.answer, "Dec 2")
     }
+
+    func testNewInATitleIsNotAChange() throws {
+        try add("New York trip", "hotel confirmation 4471902")
+        try add("Boston", "hotel confirmation 8820417")
+        XCTAssertEqual(try ask("boston hotel confirmation").first?.answer, "8820417")
+    }
+
+    func testDatesAndSpacesStayWhole() throws {
+        try add("Flat", "lease ends 30 September\ngate code 7744  9912")
+        XCTAssertEqual(try ask("lease end").first?.answer, "30 September")
+        XCTAssertEqual(try ask("gate code").first?.answer, "7744  9912")
+    }
+
+    func testShowsTheBestLineOfANoteThatHasTheWords() throws {
+        try add("Dinner", "", image: "THE COPPER LADLE\nTable 14\nTOTAL $40.59")
+        let fact = try XCTUnwrap(ask("copper ladle total").first?.fact)
+        XCTAssertEqual(excerpt(of: fact).line, "Image: TOTAL $40.59")
+    }
+
+    func testMarksTheRightOneOfTwoEqualValues() throws {
+        let text = "seat 42A, gate 4\ncall mom\ncall"
+        try add("Flight", text)
+        let fact = try XCTUnwrap(ask("gate").first?.fact), place = try XCTUnwrap(FloatingNotes.place(of: fact, ["gate"], in: text))
+        XCTAssertEqual(place, NSRange(location: 15, length: 1))
+        XCTAssertEqual(excerpt(of: fact).answer, place)
+    }
+
+    func testEndlessTextDoesNotHoldUpTheList() throws {
+        let hex = String((0..<40_000).map { "0123456789abcdef".randomElement(using: &random) ?? Character(String($0)) })
+        try add("Log", "key, 5 " + hex + "\nwork email a-" + String(repeating: "a-", count: 10_000) + "\n" + String(repeating: "1,", count: 10_000))
+        for query in ["gate", "work email", "work link", "work price", "work address", "when work", "work phone", "work code", "key"] {
+            let start = Date()
+            _ = try ask(query)
+            XCTAssertLessThan(Date().timeIntervalSince(start), 1, query)
+        }
+    }
+    private var random = SystemRandomNumberGenerator()
 
     func testManyNewNotesAreReadInTheBackground() throws {
         let notes = (0..<300).map { (id: UUID(), page: Page(title: "Note \($0)", text: "garage code \(7000 + $0)", images: [])) }
@@ -97,7 +134,7 @@ final class AnswerTests: XCTestCase {
         let fact = try XCTUnwrap(ask("shutoff code").first?.fact), shown = excerpt(of: fact)
         XCTAssertTrue(shown.line.hasPrefix("\u{2026}"), shown.line)
         XCTAssertEqual((shown.line as NSString).substring(with: try XCTUnwrap(shown.answer)), "5580")
-        let short = excerpt(of: Fact(value: "5580", line: "\u{2610} code 5580", note: 0, image: nil, isAnswer: true))
+        let short = excerpt(of: Fact(value: "5580", line: "\u{2610} code 5580", range: NSRange(location: 7, length: 4), start: 0, note: 0, image: nil, isAnswer: true))
         XCTAssertEqual(short.line, "code 5580")
         XCTAssertEqual(short.answer, NSRange(location: 5, length: 4))
     }

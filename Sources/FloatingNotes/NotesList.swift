@@ -173,11 +173,13 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     private func refresh() {
         let color = dots.first { $0.state == .on }?.accent
         let searching = !filter.stringValue.allSatisfy(\.isWhitespace)
-        let found = trash ? nil : search?(filter.stringValue, all)
+        // Before the search, which gives only a few answers.
+        let colored = all.filter { color == nil || $0.accent == color }
+        let found = trash ? nil : search?(filter.stringValue, colored)
         words = found?.words ?? []
         table.rowHeight = words.isEmpty ? Self.row : Self.tallRow
-        rows = (found?.rows ?? matching(all, filter.stringValue).map { Row(note: $0) })
-            .filter { (color == nil || $0.note.accent == color) && (kind != .saved || searching || !$0.note.archived) }
+        rows = (found?.rows ?? matching(colored, filter.stringValue).map { Row(note: $0) })
+            .filter { kind != .saved || searching || !$0.note.archived }
         table.reloadData()
         emptyLabel.stringValue = if all.isEmpty {
             switch kind {
@@ -300,7 +302,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         return ((row.answer.map { [$0] } ?? []) + [note.heading, note.accent.rawValue] + (note.pinned ? ["Pinned"] : []) + (note.archived ? ["Archived"] : [])
             + note.tags.map { "tag " + $0 } + [detail(note)]
             + (row.answer != nil ? ["Command C copies it"] : words.isEmpty ? []
-                : [row.fact.map { excerpt(of: $0).line } ?? excerpt(of: note, words, read)].compactMap { $0 })).joined(separator: ", ")
+                : [row.fact.map { excerpt(of: $0, isClosest: row.isClosest).line } ?? excerpt(of: note, words, read)].compactMap { $0 })).joined(separator: ", ")
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -308,7 +310,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { ListRow() }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-        let note = rows[row].note, fact = rows[row].fact.map { excerpt(of: $0) }
+        let note = rows[row].note, isClosest = rows[row].isClosest, fact = rows[row].fact.map { excerpt(of: $0, isClosest: isClosest) }
         let line = fact?.line ?? (self.words.isEmpty ? nil : excerpt(of: note, self.words, read)), tall = tableView.rowHeight
         let cell = NSTableCellView(frame: CGRect(x: 0, y: 0, width: frame.width, height: tall))
         // The title and what sits beside it move up to make room for the line below.

@@ -13,6 +13,8 @@ struct Found {
 struct Row {
     let note: Note
     var fact: Fact?
+    /// The note does not have every word.
+    var isClosest = false
     var answer: String? { fact.flatMap { $0.isAnswer ? $0.value : nil } }
 }
 
@@ -23,7 +25,7 @@ func rows(_ query: String, in notes: [Note], _ store: Store, _ reader: Reader) -
     guard !words.isEmpty else { return (found.notes.map { Row(note: $0) }, found.words) }
     let pool = matching(notes, all.filter { $0.first == "#" }.joined(separator: " "))
     let facts = reader.pull(phrase, from: pool.map { ($0.id, reader.page($0) { store.words(inImage: $0) }) })
-        .map { Row(note: pool[$0.note], fact: $0) }
+        .map { Row(note: pool[$0.note], fact: $0, isClosest: !$0.isAnswer) }
     let answers = facts.filter { $0.answer != nil }
     let titled = found.notes.filter { $0.heading.range(of: phrase, options: loose) != nil }
     var rows = titled.map { note in answers.first { $0.note.id == note.id } ?? Row(note: note) }
@@ -33,7 +35,8 @@ func rows(_ query: String, in notes: [Note], _ store: Store, _ reader: Reader) -
     }
     add(answers)
     add(facts.filter { $0.fact?.isNews == true })
-    add(found.notes.map { Row(note: $0) })
+    // Their best line, when there is one.
+    add(found.notes.map { note in Row(note: note, fact: facts.first { $0.note.id == note.id }?.fact) })
     if rows.count < 3 { add(facts.filter { $0.answer == nil }) }
     return (rows, found.words.isEmpty ? words : found.words)
 }
@@ -151,29 +154,27 @@ func place(of words: [String], in string: String) -> NSRange? {
 
 /// Where a fact stands in the text of its note: the answer itself, or else the first of the words asked for.
 func place(of fact: Fact, _ words: [String], in string: String) -> NSRange? {
-    let line = (string as NSString).range(of: fact.line)
-    guard line.location != NSNotFound else { return nil }
-    let hit = fact.isAnswer ? find(straight(fact.value), in: straight(string) as NSString, line) : place(of: words, in: fact.line).map {
-        NSRange(location: line.location + $0.location, length: $0.length)
-    }
-    return hit ?? line
+    let line = NSRange(location: fact.start, length: fact.line.utf16.count), text = string as NSString
+    guard line.upperBound <= text.length, text.substring(with: line) == fact.line else { return nil }
+    let hit = fact.isAnswer ? fact.range : place(of: words, in: fact.line) ?? NSRange(location: 0, length: line.length)
+    return NSRange(location: line.location + hit.location, length: hit.length)
 }
 
 /// The line of a fact, cut to fit a row, and where the answer is in it.
-func excerpt(of fact: Fact) -> (line: String, answer: NSRange?) {
-    let text = fact.line as NSString, whole = NSRange(location: 0, length: text.length)
-    let lead = (fact.isAnswer ? "" : "Closest: ") + (fact.image == nil ? "" : "Image: ")
-    var start = Mark(rawValue: fact.line.first ?? " ") == nil ? 0 : min(2, text.length)
-    let hit = fact.isAnswer ? find(straight(fact.value), in: straight(fact.line) as NSString, whole) : nil
-    var cut = ""
+func excerpt(of fact: Fact, isClosest: Bool = false) -> (line: String, answer: NSRange?) {
+    let text = fact.line as NSString, hit = fact.isAnswer ? fact.range : nil
+    let lead = (isClosest ? "Closest: " : "") + (fact.image == nil ? "" : "Image: ")
+    var start = Mark(rawValue: fact.line.first ?? " ") == nil ? 0 : min(2, text.length), cut = ""
     if let hit, hit.location > 30 {
         let near = NSRange(location: hit.location - 24, length: 24), space = text.range(of: " ", range: near)
         start = space.location == NSNotFound ? text.rangeOfComposedCharacterSequence(at: near.location).location : space.upperBound
         cut = "\u{2026}"
     }
-    let shown = lead + cut + text.substring(from: start)
+    // Plenty for the row.
+    let end = max(hit?.upperBound ?? 0, text.length > start + 240 ? text.rangeOfComposedCharacterSequence(at: start + 240).location : text.length)
     let moved = (lead + cut).utf16.count - start
-    return (String(shown.prefix(240)), hit.map { NSRange(location: $0.location + moved, length: $0.length) })
+    return (lead + cut + text.substring(with: NSRange(location: start, length: end - start)),
+            hit.map { NSRange(location: $0.location + moved, length: $0.length) })
 }
 
 /// The image a search found, with the line in it, when the note itself does not have the words.
