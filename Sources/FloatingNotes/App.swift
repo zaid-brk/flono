@@ -8,7 +8,8 @@ final class App: NSObject, NSApplicationDelegate {
     var store: Store! {
         didSet {
             store?.didWrite = { [weak self] in DispatchQueue.main.async { self?.remindersChanged() } }
-            // At launch, and when a backup brings in other reminders.
+            // At launch, and when a backup brings in other reminders, and images it has no words for.
+            tried = []
             remindersChanged()
         }
     }
@@ -358,11 +359,14 @@ final class App: NSObject, NSApplicationDelegate {
         tint(list, background)
         list.choose = { [weak self] in
             guard let self, let note = trash ? self.undelete($0) : $0 else { return }
-            self.bringUp(note, at: place(of: self.list.words, in: note.text))
+            let words = self.list.words, image = picture(of: words, in: note, self.list.read)?.id
+            self.bringUp(note, at: image == nil ? place(of: words, in: note.text) : nil)
+            if let image { self.panels.first { $0.note.id == note.id }?.jump(toImage: image) }
         }
         list.search = { [weak self] query, notes in
             self.map { FloatingNotes.search(query, in: notes, $0.store) } ?? Found(notes: [])
         }
+        list.read = { [weak self] in self?.store.words(inImage: $0) }
         list.erase = { [weak self] in self?.erase($0) }
         list.cancel = { [weak self, weak origin] in
             self?.list.orderOut(nil)
@@ -452,7 +456,7 @@ final class App: NSObject, NSApplicationDelegate {
     private func remindersChanged() {
         guard matching?.isValid != true else { return }
         let timer = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.matchReminders() }
+            MainActor.assumeIsolated { self?.matchReminders(); self?.readImages() }
         }
         // Also while a menu is open.
         RunLoop.main.add(timer, forMode: .common)
@@ -542,6 +546,33 @@ final class App: NSObject, NSApplicationDelegate {
     @objc private func openNotificationSettings() {
         let id = Bundle.main.bundleIdentifier ?? ""
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")!)
+    }
+
+    // MARK: Images
+
+    private var reading = false
+    /// One that cannot be read must not be tried after every write. The next launch tries it again.
+    private var tried = Set<UUID>()
+
+    /// Reads the words in new images one at a time, off the main thread. Each takes about a second.
+    private func readImages() {
+        guard let store, !reading else { return }
+        reading = true
+        let tried = tried
+        DispatchQueue.global(qos: .utility).async {
+            let new = ((try? store.unread()) ?? []).filter { !tried.contains($0) }
+            for id in new {
+                autoreleasepool {
+                    if let bytes = try? store.image(id), let words = words(in: bytes) { try? store.keep(words, readIn: id) }
+                }
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.reading = false
+                if self?.store === store { self?.tried.formUnion(new) }
+                // A backup may have taken its place meanwhile.
+                if let self, self.store !== store { self.readImages() }
+            }
+        }
     }
 
     // MARK: Backups

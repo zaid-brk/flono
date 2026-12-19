@@ -1,11 +1,12 @@
 import AppKit
 
 /// Notes containing every word of the query, in the order given. A word like #school looks at tags instead.
-func matching(_ notes: [Note], _ query: String) -> [Note] {
+func matching(_ notes: [Note], _ query: String, _ pictures: (Note) -> String = { _ in "" }) -> [Note] {
     let words = query.split(whereSeparator: \.isWhitespace)
     return words.reduce(notes) { left, word in
         guard word.first == "#" else {
-            return left.filter { $0.title.localizedStandardContains(word) || $0.text.localizedStandardContains(word) }
+            return left.filter { $0.title.localizedStandardContains(word) || $0.text.localizedStandardContains(word)
+                || pictures($0).localizedStandardContains(word) }
         }
         let tag = word.dropFirst()
         // Half a tag finds notes while typing. Once it is a whole tag, #art must not also show #article.
@@ -44,6 +45,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     private(set) var kind = Kind.saved
     /// What to point out in the notes shown.
     private(set) var words = [String]()
+    /// The words in an image.
+    var read: (UUID) -> String? = { _ in nil }
     /// Deleted notes are not in the index, so that list looks through its own notes.
     var search: ((String, [Note]) -> Found)?
     var trash: Bool { kind == .deleted }
@@ -273,7 +276,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     private func describe(_ note: Note) -> String {
         ([note.heading, note.accent.rawValue] + (note.pinned ? ["Pinned"] : []) + (note.archived ? ["Archived"] : [])
             + note.tags.map { "tag " + $0 } + [detail(note)]
-            + (words.isEmpty ? [] : [excerpt(of: note, words)].compactMap { $0 })).joined(separator: ", ")
+            + (words.isEmpty ? [] : [excerpt(of: note, words, read)].compactMap { $0 })).joined(separator: ", ")
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
@@ -282,7 +285,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         let note = shown[row]
-        let line = self.words.isEmpty ? nil : excerpt(of: note, self.words), tall = tableView.rowHeight
+        let line = self.words.isEmpty ? nil : excerpt(of: note, self.words, read), tall = tableView.rowHeight
         let cell = NSTableCellView(frame: CGRect(x: 0, y: 0, width: frame.width, height: tall))
         // The title and what sits beside it move up to make room for the line below.
         let middle = line == nil ? tall / 2 : tall - 16
