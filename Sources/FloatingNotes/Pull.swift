@@ -139,8 +139,9 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
             // A settings screen has the label on the line above.
             let hasLabel = number > 0 && note.lines[number - 1].image == line.image && note.lines[number - 1].isLabel
             let isMoved = isNewNote || line.words.contains(where: moves.contains)
-            for clause in line.clauses {
-                let inClause = tables.indices.map { meets($0, clause.words) }
+            let inClauses = line.clauses.map { clause in tables.indices.map { meets($0, clause.words) } }
+            for (part, clause) in line.clauses.enumerated() {
+                let inClause = inClauses[part]
                 var score = 0.0, isNear = true, isSaid = false
                 for i in asked.terms.indices {
                     let above = hasLabel ? inLines[number - 1][i] : 0
@@ -157,16 +158,21 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
                 let subject = asked.terms.indices.last { !Asked.generic.contains(asked.terms[$0]) && inLines[number][$0] >= 0.6 }
                 // A password has its own label beside the one for the network.
                 let isOwn = asked.shape?.isDistinct == true || (value.isNext && !secretWords.isDisjoint(with: asked.terms)) || subject.map { max(inClause[$0], hasLabel ? inLines[number - 1][$0] : 0) >= 0.6 } ?? true
+                // "Mom's birthday is June 4, dad's is May 9" has another value for dad.
+                let isOthers = asked.terms.indices.contains { term in
+                    inClause[term] < 0.6 && !Asked.generic.contains(asked.terms[term]) && !(hasLabel && inLines[number - 1][term] >= 0.6)
+                        && line.clauses.indices.contains { $0 > part && inClauses[$0][term] >= 0.6 && line.clauses[$0].text.contains(where: \.isNumber) }
+                }
                 // "Passport number" must not be answered with another number in a note about a passport.
                 let fits = asked.shape == nil || value.fits
                 // "Office door code" must not be answered with the extension of whoever fixes the door.
                 let hasCode = !asked.terms.contains("code") || (line.words + (hasLabel ? note.lines[number - 1].words : [])).contains { codes[$0] > 0 }
-                let isAnswer = isNear && fits && hasCode && isOwn && !value.isUnsure && !isTied && (isSaid || asked.shape?.isDistinct == true)
-                score = score / whole + (fits ? 0.25 : 0) + (value.isNext ? 0.1 : 0) + (value.isExact ? 0.1 : 0)
+                let isAnswer = isNear && fits && hasCode && isOwn && !isOthers && value.range.length > 0 && !value.isUnsure && !isTied && (isSaid || asked.shape?.isDistinct == true)
+                score = score / whole + (fits ? 0.25 : 0) + (value.isNext ? 0.1 : 0) + (value.isExact ? 0.1 : 0) - (isOthers ? 0.15 : 0)
                 found.append((Fact(value: (clause.text as NSString).substring(with: value.range), line: line.text,
                                    range: NSRange(location: clause.start + value.range.location, length: value.range.length), start: line.start,
                                    note: index, image: line.image, isAnswer: isAnswer), score,
-                              fits && isSaid && covered >= 0.5 && (isMoved || clause.words.contains(where: changes.contains))))
+                              fits && isSaid && !value.isWhole && covered >= 0.5 && (isMoved || clause.words.contains(where: changes.contains))))
             }
         }
     }
@@ -235,11 +241,12 @@ private struct Parts {
     }
 }
 
-private let separator = try! NSRegularExpression(pattern: #",\s|;\s|\s/\s|[.!?]{1,9}\s|\s-\s|\s\("#)
+private let separator = try! NSRegularExpression(pattern: #",\s|;\s|\s/\s|[.!?]{1,9}\s|\s-\s|\s\((?!\d+\))"#)
 private let shortened = try! NSRegularExpression(pattern: #"\b(?:no|dr|mr|mrs|ms|st|ext|prof|approx)\.\s"#, options: .caseInsensitive)
 
 private let listMark = try! NSRegularExpression(pattern: #"^\s*(?:[\u2022\u2610\u2611]\s*|[-*]\s+)"#)
-private let longDate = try! NSRegularExpression(pattern: #"\b[a-z]{3,9}\.?\s\d{1,2}(?:st|nd|rd|th)?,\s(?:19|20)\d{2}\b"#, options: .caseInsensitive)
+private let longDate = try! NSRegularExpression(pattern: #"\b[a-z]{3,9}\.?\s\d{1,2}(?:st|nd|rd|th)?,\s(?:19|20)\d{2}\b|"#
+    + #"\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]{0,6},\s(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}\.?\s\d{1,2}(?:st|nd|rd|th)?(?:,\s(?:19|20)\d{2})?\b"#, options: .caseInsensitive)
 
 /// The parts of a line that each say one thing, without the box or bullet. An address keeps its comma, and "No. 5" its full stop.
 private func clauses(of line: String) -> [NSRange] {
@@ -336,7 +343,7 @@ private enum Shape: CaseIterable {
         let after = "(?:,?\\s(?:at\\s)?\(clock))?"
         return switch self {
         case .email: [#"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}"#]
-        case .phone: [#"(?<!\d)(?:\+\d{1,3}\s?)?\(?\d{2,5}\)?[\s.-]\d{3,4}[\s.-]?\d{3,4}\b"#, #"\b\d{3}[.-]\d{4}\b"#]
+        case .phone: [#"(?<!\d)(?:\+\d{1,3}\s?)?(?:\(\d{2,5}\)\s?|\d{2,5}[\s.-])\d{3,4}[\s.-]?\d{3,4}\b"#, #"\b\d{3}[.-]\d{4}\b"#]
         case .address: [#"\d+[a-z]?\s(?:[\w']+\s){1,3}(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd|way|court|ct|square|sq|place|pl|terrace|close|row)\b(?:,\s(?-i:[A-Z][a-z]+))?"#,
                         #"(?:rua|rue|via|calle|avenida|avenue|plaza|piazza)\s(?:[\w']+\s){1,4}\d+"#, #"\b\w{1,40}(?:strasse|stra\u00dfe|weg|straat)\s\d+"#]
         case .date: ["(?:\\b\(weekday),?\\s)?\\b(?:\(month)\\s\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s\(month)\\b(?:,?\\s\\d{4})?|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?)\(after)",
@@ -345,7 +352,7 @@ private enum Shape: CaseIterable {
         case .link: [#"https?://\S+|www\.\S+"#, #"\b[\w-]{1,63}(?:\.[\w-]{1,63}){0,4}\.(?:com|org|net|io|app|dev|example)\b\S*"#]
         case .temperature: [#"-?\d+\s?°?\s?[cf]\b"#, #"\d+\s?(?:°|degrees)"#]
         case .ip: [#"\b\d{1,3}(?:\.\d{1,3}){3}\b"#]
-        case .money: ["[$\u{20AC}\u{A3}]\\s?\(amount)\(size)|(?<![\\d.,])(?:\\d{1,3}(?:\\s\\d{3})+|\(amount))\(size)\\s?[$\u{20AC}\u{A3}](?!\\s?\\d)",
+        case .money: ["[$\u{20AC}\u{A3}]\\s?(?:\\d{1,3}(?:\\s\\d{3})+[.,]\\d{2}(?!\\d)|\(amount))\(size)|(?<![\\d.,])(?:\\d{1,3}(?:\\s\\d{3})+|\(amount))\(size)\\s?[$\u{20AC}\u{A3}](?!\\s?\\d)",
                       "(?<![\\d.,])(?:\(amount)\\s?(?:k|thousand|million|billion)\\b|\\d[\\d,]{0,15}\\.\\d{2}(?![.,]?\\d)|\\d{1,3}(?:,\\d{3})+(?![.,]?\\d))",
                       #"(?<![\w.,])\d{2,5}\b(?![.,]\d)(?:\s(?:g|kg|mg|ml|l|oz|lbs|cups)\b)?"#]
         case .name: [#"(?-i:(?:(?:Dr|Mr|Ms|Mrs|Prof)\.?\s)?[A-Z][a-z]+(?:\s[A-Z][a-z]+)?)"#]
@@ -427,6 +434,8 @@ private struct Value {
     var isExact = false
     /// It may well be the wrong part of the line.
     var isUnsure = false
+    /// No value was found, so this is all there is.
+    var isWhole = false
 }
 
 private let trimmed = CharacterSet(charactersIn: " :,;.()=")
@@ -438,11 +447,19 @@ private let labels: Set = ["is", "was", "number", "no", "code", "id", "address",
 
 private func trim(_ range: NSRange, in text: String, _ set: CharacterSet = trimmed) -> NSRange {
     let text = text as NSString, isOut = { (at: Int) in Unicode.Scalar(text.character(at: at)).map(set.contains) ?? false }
+    let open = 40, close = 41, equals = 61
+    func at(_ index: Int) -> Int { Int(text.character(at: index)) }
+    func has(_ sign: String, _ start: Int, _ end: Int) -> Bool { text.range(of: sign, options: .literal, range: NSRange(location: start, length: end - start)).location != NSNotFound }
     var start = range.location, end = range.upperBound
-    while start < end, isOut(start) { start += 1 }
-    // "Foo_(bar)" keeps its bracket, and a key its equals signs.
-    let isOpen = text.range(of: "(", range: NSRange(location: start, length: end - start)).location != NSNotFound
-    while end > start, isOut(end - 1), text.character(at: end - 1) != 61, !isOpen || text.character(at: end - 1) != 41 { end -= 1 }
+    while start < end {
+        // "Foo_(bar)" and "(555) 555-0199" keep their brackets, and a key its equals signs.
+        if isOut(start), at(start) != open || at(end - 1) == close || !has(")", start, end) {
+            if at(start) == open, at(end - 1) == close { end -= 1 }
+            start += 1
+        } else if isOut(end - 1), at(end - 1) != equals, at(end - 1) != close || !has("(", start, end) {
+            end -= 1
+        } else { break }
+    }
     return NSRange(location: start, length: end - start)
 }
 
@@ -467,9 +484,8 @@ private func anchor(_ clause: Parts.Clause, _ said: [Set<Int>], _ asked: Asked) 
 
 private func answer(in clause: Parts.Clause, of line: String, _ asked: Asked, hasLabel: Bool, said: [Set<Int>], last: Int?) -> Value {
     let pieces = clause.pieces
-    // "Milk" does not answer "milk".
-    let nothing = Value(range: trim(NSRange(location: 0, length: (clause.text as NSString).length), in: clause.text),
-                        isUnsure: pieces.indices.allSatisfy { pieces[$0].words.isEmpty || !said[$0].isEmpty })
+    // "They changed the gate" says nothing about which gate.
+    let nothing = Value(range: trim(NSRange(location: 0, length: (clause.text as NSString).length), in: clause.text), isUnsure: true, isWhole: true)
     func span(_ first: Int, _ last: Int) -> NSRange { trim(NSUnionRange(pieces[first].range, pieces[last].range), in: clause.text) }
     if !secretWords.isDisjoint(with: asked.terms) { return secret(clause, line, hasLabel: hasLabel, last: last) ?? nothing }
     if let shape = asked.shape, shape != .code {

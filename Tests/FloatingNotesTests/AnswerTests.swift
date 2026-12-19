@@ -123,6 +123,8 @@ final class AnswerTests: XCTestCase {
             ("rent is 1 200 \u{20AC} a month", "rent", "1 200 \u{20AC}"), ("seat price $14.5 each", "seat price", "$14.5"),
             ("plumber Bo 07700 900 123", "plumber phone", "07700 900 123"), ("yoga class 6.30pm thurs", "yoga time", "6.30pm"),
             ("lease ends September 30, 2026", "lease end", "September 30, 2026"), ("bank password Tr0ub4dor(3)", "bank password", "Tr0ub4dor(3)"),
+            ("plumber phone (555) 555-0199", "plumber phone", "(555) 555-0199"), ("plumber +1 (555) 555-0199 (cell)", "plumber phone", "+1 (555) 555-0199"),
+            ("gate code (4411)", "gate code", "4411"), ("party Sat, Oct 4, 2026", "party date", "Sat, Oct 4, 2026"), ("sofa total $1 234,50", "sofa total", "$1 234,50"),
             ("wiki link https://en.example.org/wiki/Foo_(bar)", "wiki link", "https://en.example.org/wiki/Foo_(bar)"),
         ] { XCTAssertEqual(facts(query, text).first.map { $0.isAnswer ? $0.value : "unsure" }, value, text) }
     }
@@ -135,11 +137,29 @@ final class AnswerTests: XCTestCase {
             ("gate code 4411 but garage code 9914", [("gate code", "4411"), ("garage code", "9914")]),
             ("checking account 10293 and savings account 55821", [("checking account", "10293"), ("savings account", "55821")]),
             ("Alice ext 4411 and Bob ext 4422", [("alice extension", "4411"), ("bob ext", "4422")]),
+            ("Mom's birthday is June 4, dad's is May 9", [("mom birthday", "June 4"), ("dad birthday", "May 9")]),
+            ("outbound flight June 4, return June 12", [("return flight date", "June 12")]),
             ("garage code 7730 shed code 8841", [("garage code", "7730"), ("shed code", "8841")]),
         ] {
             for (query, value) in pairs { XCTAssertEqual(facts(query, text).first.map { $0.isAnswer ? $0.value : "unsure" }, value, query) }
         }
+        for (text, query, wrong) in [
+            ("home wifi pw maple-22, guest birch-99", "guest wifi", "maple-22"), ("front door code 4411, back 7782", "back door code", "4411"),
+            ("Alice's extension is 4411, Bob's is 4422", "bob extension", "4411"), ("electric bill due Jan 5, water Jan 12", "water bill due", "Jan 5"),
+            ("Mia dentist appt Jan 5, Leo Jan 12", "leo dentist appointment", "Jan 5"), ("kitchen budget is $4k, bath is $2k", "bath budget", "$4k"),
+        ] { XCTAssertFalse(facts(query, text).contains { $0.isAnswer && $0.value == wrong }, query) }
         XCTAssertFalse(facts("door code", "front door code 4411 and back door code 7782").contains(where: \.isAnswer))
+    }
+
+    func testALineWithoutAValueIsNoAnswer() throws {
+        try add("", "toner is TN-760")
+        try add("", "replaced the toner")
+        XCTAssertEqual(try ask("toner").compactMap(\.answer), ["TN-760"])
+    }
+
+    func testARowWithAPileOfAccents() throws {
+        try add("", "\u{2610} " + String(repeating: "\u{301}", count: 400) + " milk code 4")
+        for row in try ask("milk") { _ = excerpt(of: try XCTUnwrap(row.fact)) }
     }
 
     func testAnOlderChangeDoesNotBeatALaterNote() throws {

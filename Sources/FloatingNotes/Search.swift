@@ -172,7 +172,7 @@ func excerpt(of fact: Fact, isClosest: Bool = false) -> (line: String, answer: N
     }
     if let hit { start = min(start, hit.location) }
     // Plenty for the row.
-    let end = max(hit?.upperBound ?? 0, text.length > start + 240 ? text.rangeOfComposedCharacterSequence(at: start + 240).location : text.length)
+    let end = max(start, hit?.upperBound ?? 0, text.length > start + 240 ? text.rangeOfComposedCharacterSequence(at: start + 240).location : text.length)
     let moved = (lead + cut).utf16.count - start
     return (lead + cut + text.substring(with: NSRange(location: start, length: end - start)),
             hit.map { NSRange(location: $0.location + moved, length: $0.length) })
