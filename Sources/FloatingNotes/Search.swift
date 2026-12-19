@@ -170,6 +170,7 @@ func excerpt(of fact: Fact, isClosest: Bool = false) -> (line: String, answer: N
         start = space.location == NSNotFound ? text.rangeOfComposedCharacterSequence(at: near.location).location : space.upperBound
         cut = "\u{2026}"
     }
+    if let hit { start = min(start, hit.location) }
     // Plenty for the row.
     let end = max(hit?.upperBound ?? 0, text.length > start + 240 ? text.rangeOfComposedCharacterSequence(at: start + 240).location : text.length)
     let moved = (lead + cut).utf16.count - start

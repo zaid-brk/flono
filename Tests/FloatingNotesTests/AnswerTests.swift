@@ -99,6 +99,55 @@ final class AnswerTests: XCTestCase {
         XCTAssertEqual(excerpt(of: fact).answer, place)
     }
 
+    private func facts(_ query: String, _ text: String) -> [Fact] {
+        Reader().pull(query, from: [(UUID(), Page(title: "", text: text, images: []))])
+    }
+
+    func testChecklistLinesShowWithoutTheirBox() throws {
+        try add("Groceries", "\u{2610} milk\n\u{2610} eggs\n\u{2022} garage code 5580\n\u{2610}lamp: Hollow Street")
+        for query in ["milk", "eggs", "garage code", "lamp"] {
+            let found = try ask(query)
+            XCTAssertEqual(found.count, 1, query)
+            let fact = try XCTUnwrap(found.first?.fact), shown = excerpt(of: fact)
+            if let range = shown.answer { XCTAssertEqual((shown.line as NSString).substring(with: range), fact.value, query) }
+            XCTAssertFalse(fact.value.contains("\u{2610}"), query)
+        }
+        XCTAssertNil(try ask("milk").first?.answer)
+        XCTAssertEqual(try ask("garage code").first?.answer, "5580")
+    }
+
+    func testValuesAreNotCut() throws {
+        for (text, query, value) in [
+            ("budget is $3.5k for the trip", "trip budget", "$3.5k"), ("house price $1.2M asking", "house price", "$1.2M"),
+            ("trip budget \u{20AC}2.5k", "trip budget", "\u{20AC}2.5k"), ("sofa total \u{20AC}1.234,56", "sofa total", "\u{20AC}1.234,56"),
+            ("rent is 1 200 \u{20AC} a month", "rent", "1 200 \u{20AC}"), ("seat price $14.5 each", "seat price", "$14.5"),
+            ("plumber Bo 07700 900 123", "plumber phone", "07700 900 123"), ("yoga class 6.30pm thurs", "yoga time", "6.30pm"),
+            ("lease ends September 30, 2026", "lease end", "September 30, 2026"), ("bank password Tr0ub4dor(3)", "bank password", "Tr0ub4dor(3)"),
+            ("wiki link https://en.example.org/wiki/Foo_(bar)", "wiki link", "https://en.example.org/wiki/Foo_(bar)"),
+        ] { XCTAssertEqual(facts(query, text).first.map { $0.isAnswer ? $0.value : "unsure" }, value, text) }
+    }
+
+    func testTwoValuesInOneSentence() throws {
+        for (text, pairs) in [
+            ("front door code is 4411 and back door is 7782", [("front door code", "4411"), ("back door code", "7782")]),
+            ("home wifi pw maple-22 and guest wifi pw birch-99", [("home wifi password", "maple-22"), ("guest wifi", "birch-99")]),
+            ("home wifi pw maple-22 and guest pw birch-99", [("home wifi password", "maple-22")]),
+            ("gate code 4411 but garage code 9914", [("gate code", "4411"), ("garage code", "9914")]),
+            ("checking account 10293 and savings account 55821", [("checking account", "10293"), ("savings account", "55821")]),
+            ("Alice ext 4411 and Bob ext 4422", [("alice extension", "4411"), ("bob ext", "4422")]),
+            ("garage code 7730 shed code 8841", [("garage code", "7730"), ("shed code", "8841")]),
+        ] {
+            for (query, value) in pairs { XCTAssertEqual(facts(query, text).first.map { $0.isAnswer ? $0.value : "unsure" }, value, query) }
+        }
+        XCTAssertFalse(facts("door code", "front door code 4411 and back door code 7782").contains(where: \.isAnswer))
+    }
+
+    func testAnOlderChangeDoesNotBeatALaterNote() throws {
+        try add("", "garage code is now 5512")
+        try add("", "garage code 8890")
+        XCTAssertEqual(Set(try ask("garage code").map(\.answer)), [nil])
+    }
+
     func testEndlessTextDoesNotHoldUpTheList() throws {
         let hex = String((0..<40_000).map { "0123456789abcdef".randomElement(using: &random) ?? Character(String($0)) })
         try add("Log", "key, 5 " + hex + "\nwork email a-" + String(repeating: "a-", count: 10_000) + "\n" + String(repeating: "1,", count: 10_000))

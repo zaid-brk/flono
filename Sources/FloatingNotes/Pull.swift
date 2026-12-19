@@ -112,7 +112,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
     let tables = asked.terms.map(vocabulary.strengths), codes = vocabulary.strengths("code")
     func meets(_ term: Int, _ words: [Int]) -> Double { words.reduce(0) { max($0, tables[term][$1]) } }
     func isSaid(_ term: Int, _ words: [Int]) -> Bool { words.contains { tables[term][$0] > 0 } }
-    func isAsked(_ words: [Int]) -> Bool { tables.indices.contains { isSaid($0, words) } }
+    func terms(_ words: [Int]) -> Set<Int> { Set(tables.indices.filter { isSaid($0, words) }) }
     // A word found in few notes says more about which note is meant than one found in many.
     let weights = asked.terms.enumerated().map { number, term -> Double in
         let count = notes.filter { isSaid(number, $0.words) }.count
@@ -151,7 +151,8 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
                     if max(inClause[i], above, inLines[number][i], title[i]) < 0.6 { isNear = false }
                     if max(inClause[i], above, inLines[number][i]) >= 0.6 { isSaid = true }
                 }
-                let value = answer(in: clause, of: line.text, asked, hasLabel: hasLabel && inLines[number - 1].contains { $0 > 0 }, isAsked: isAsked)
+                let said = clause.pieces.map { terms($0.words) }, (last, isTied) = anchor(clause, said, asked)
+                let value = answer(in: clause, of: line.text, asked, hasLabel: hasLabel && inLines[number - 1].contains { $0 > 0 }, said: said, last: last)
                 // In "sertraline 50mg, refill thru March, rx 8802146" the first number is not what "sertraline refill" asks for.
                 let subject = asked.terms.indices.last { !Asked.generic.contains(asked.terms[$0]) && inLines[number][$0] >= 0.6 }
                 // A password has its own label beside the one for the network.
@@ -160,12 +161,12 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
                 let fits = asked.shape == nil || value.fits
                 // "Office door code" must not be answered with the extension of whoever fixes the door.
                 let hasCode = !asked.terms.contains("code") || (line.words + (hasLabel ? note.lines[number - 1].words : [])).contains { codes[$0] > 0 }
-                let isAnswer = isNear && fits && hasCode && isOwn && !value.isUnsure && (isSaid || asked.shape?.isDistinct == true)
+                let isAnswer = isNear && fits && hasCode && isOwn && !value.isUnsure && !isTied && (isSaid || asked.shape?.isDistinct == true)
                 score = score / whole + (fits ? 0.25 : 0) + (value.isNext ? 0.1 : 0) + (value.isExact ? 0.1 : 0)
                 found.append((Fact(value: (clause.text as NSString).substring(with: value.range), line: line.text,
                                    range: NSRange(location: clause.start + value.range.location, length: value.range.length), start: line.start,
                                    note: index, image: line.image, isAnswer: isAnswer), score,
-                              fits && covered >= 0.5 && (isMoved || clause.words.contains(where: changes.contains))))
+                              fits && isSaid && covered >= 0.5 && (isMoved || clause.words.contains(where: changes.contains))))
             }
         }
     }
@@ -174,14 +175,18 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
     let ranked = found.enumerated().sorted { (rank($0.element), -$0.offset) > (rank($1.element), -$1.offset) }.map(\.element)
     var seen = Set<String>()
     var best = ranked.filter { $0.score >= 0.55 && seen.insert("\($0.fact.note) \($0.fact.image ?? -1) \($0.fact.start)").inserted }
-    // "The combo is now 28-5-19" goes before an old combo. If it misses a word that was asked for, nothing is certain.
-    let values = Set(best.filter { $0.fact.isAnswer && !$0.isNews }.map(\.fact.value))
+    // "The combo is now 28-5-19" goes before an old combo. If it misses a word that was asked for, nothing is certain,
+    // and neither is it when a note edited later says something else.
+    let old = best.filter { $0.fact.isAnswer && !$0.isNews }
     if let at = best.firstIndex(where: { $0.isNews && $0.fact.isAnswer }) ?? best.firstIndex(where: \.isNews),
-       !values.isEmpty, !values.contains(best[at].fact.value) {
-        var news = best.remove(at: at)
-        news.fact.isNews = true
+       let first = old.first, !old.contains(where: { $0.fact.value == best[at].fact.value }) {
+        var news = best[at]
         for i in best.indices { best[i].fact.isAnswer = false }
-        best.insert(news, at: 0)
+        if news.fact.note <= first.fact.note {
+            best.remove(at: at)
+            news.fact.isNews = true
+            best.insert(news, at: 0)
+        }
     }
     // An answer that fits much worse than the best one is to something else.
     if let top = best.first(where: \.fact.isAnswer)?.score {
@@ -199,7 +204,8 @@ private struct Parts {
     struct Clause { let text: String, start: Int, words: [Int], pieces: [Piece] }
     struct Line {
         let text: String, start: Int, words: [Int], clauses: [Clause], image: Int?
-        var isLabel: Bool { words.count <= 2 && !text.contains(where: \.isNumber) }
+        /// One thing in a list says nothing about the next.
+        var isLabel: Bool { words.count <= 2 && !text.contains(where: \.isNumber) && listMark.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) == nil }
     }
     let title: [Int], heading: [Int], lines: [Line], words: [Int]
 
@@ -232,13 +238,19 @@ private struct Parts {
 private let separator = try! NSRegularExpression(pattern: #",\s|;\s|\s/\s|[.!?]{1,9}\s|\s-\s|\s\("#)
 private let shortened = try! NSRegularExpression(pattern: #"\b(?:no|dr|mr|mrs|ms|st|ext|prof|approx)\.\s"#, options: .caseInsensitive)
 
-/// The parts of a line that each say one thing. An address keeps its comma, and "No. 5" its full stop.
+private let listMark = try! NSRegularExpression(pattern: #"^\s*(?:[\u2022\u2610\u2611]\s*|[-*]\s+)"#)
+private let longDate = try! NSRegularExpression(pattern: #"\b[a-z]{3,9}\.?\s\d{1,2}(?:st|nd|rd|th)?,\s(?:19|20)\d{2}\b"#, options: .caseInsensitive)
+
+/// The parts of a line that each say one thing, without the box or bullet. An address keeps its comma, and "No. 5" its full stop.
 private func clauses(of line: String) -> [NSRange] {
     let text = line as NSString, whole = NSRange(location: 0, length: text.length)
     var kept = line.contains(". ") ? shortened.matches(in: line, range: whole).map(\.range) : []
-    if line.contains(", "), line.contains(where: \.isNumber), let address = Shape.address.all(in: line).first { kept.append(address.range) }
-    var found = [NSRange](), start = 0
-    for cut in separator.matches(in: line, range: whole).map(\.range) where !kept.contains(where: { NSIntersectionRange($0, cut).length > 0 }) {
+    if line.contains(", "), line.contains(where: \.isNumber) {
+        kept += longDate.matches(in: line, range: whole).map(\.range)
+        if let address = Shape.address.all(in: line).first { kept.append(address.range) }
+    }
+    var found = [NSRange](), start = listMark.firstMatch(in: line, range: whole)?.range.length ?? 0
+    for cut in separator.matches(in: line, range: whole).map(\.range) where cut.location >= start && !kept.contains(where: { NSIntersectionRange($0, cut).length > 0 }) {
         found.append(NSRange(location: start, length: cut.location - start))
         start = cut.upperBound
     }
@@ -312,25 +324,30 @@ private enum Shape: CaseIterable {
     /// Looks like nothing else, so the note's title is enough to say what it belongs to.
     var isDistinct: Bool { [.email, .phone, .address, .date, .link, .temperature, .ip].contains(self) }
 
-    private static let clock = #"(?:\d{1,2}(?::\d{2})?\s?[ap]m\b|\d{1,2}:\d{2}(?::\d{2})?)"#
+    private static let clock = #"(?<![\d.:])(?:\d{1,2}(?:[:.]\d{2})?\s?[ap]m\b|\d{1,2}:\d{2}(?::\d{2})?)"#
+    /// 1,234.50 and 1.234,50, never a part of one.
+    private static let amount = #"(?:\d{1,3}(?:[.,]\d{3})+|\d{1,15})(?:[.,]\d{1,2})?(?![.,]?\d)"#
+    private static let size = #"(?:\s?(?:k|m|bn|thousand|million|billion)\b)?"#
     private static let month = #"(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)(?:[a-z]{2,})?\.?"#
     private static let weekday = #"(?:mon|tues?|wed|wednes|thurs?|fri|sat|satur|sun)(?:days?)?"#
 
     var patterns: [String] {
-        let (clock, month, weekday) = (Self.clock, Self.month, Self.weekday)
+        let (clock, month, weekday, amount, size) = (Self.clock, Self.month, Self.weekday, Self.amount, Self.size)
         let after = "(?:,?\\s(?:at\\s)?\(clock))?"
         return switch self {
         case .email: [#"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}"#]
-        case .phone: [#"(?:\+\d{1,3}\s?)?\(?\d{2,4}\)?[\s.-]\d{3}[\s.-]\d{3,4}\b"#, #"\b\d{3}[.-]\d{4}\b"#]
+        case .phone: [#"(?<!\d)(?:\+\d{1,3}\s?)?\(?\d{2,5}\)?[\s.-]\d{3,4}[\s.-]?\d{3,4}\b"#, #"\b\d{3}[.-]\d{4}\b"#]
         case .address: [#"\d+[a-z]?\s(?:[\w']+\s){1,3}(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd|way|court|ct|square|sq|place|pl|terrace|close|row)\b(?:,\s(?-i:[A-Z][a-z]+))?"#,
                         #"(?:rua|rue|via|calle|avenida|avenue|plaza|piazza)\s(?:[\w']+\s){1,4}\d+"#, #"\b\w{1,40}(?:strasse|stra\u00dfe|weg|straat)\s\d+"#]
-        case .date: ["(?:\\b\(weekday),?\\s)?\\b(?:\(month)\\s\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s\(month)\\b(?:\\s\\d{4})?|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?)\(after)",
+        case .date: ["(?:\\b\(weekday),?\\s)?\\b(?:\(month)\\s\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s\(month)\\b(?:,?\\s\\d{4})?|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?)\(after)",
                      "\\b\(month)\\s\\d{4}\\b", "\\b\(weekday)\\b\(after)", #"\b\d{1,2}(?:st|nd|rd|th)\b"#, clock]
         case .time: ["(?:\\b\(weekday)\\s)?\(clock)"]
         case .link: [#"https?://\S+|www\.\S+"#, #"\b[\w-]{1,63}(?:\.[\w-]{1,63}){0,4}\.(?:com|org|net|io|app|dev|example)\b\S*"#]
         case .temperature: [#"-?\d+\s?°?\s?[cf]\b"#, #"\d+\s?(?:°|degrees)"#]
         case .ip: [#"\b\d{1,3}(?:\.\d{1,3}){3}\b"#]
-        case .money: [#"[$€£]\s?\d[\d,]{0,15}(?:\.\d{2})?k?"#, #"\b\d[\d,]{0,15}\.\d{2}\b"#, #"\b\d{1,3}(?:,\d{3})+\b"#, #"\b\d{2,5}\b"#]
+        case .money: ["[$\u{20AC}\u{A3}]\\s?\(amount)\(size)|(?<![\\d.,])(?:\\d{1,3}(?:\\s\\d{3})+|\(amount))\(size)\\s?[$\u{20AC}\u{A3}](?!\\s?\\d)",
+                      "(?<![\\d.,])(?:\(amount)\\s?(?:k|thousand|million|billion)\\b|\\d[\\d,]{0,15}\\.\\d{2}(?![.,]?\\d)|\\d{1,3}(?:,\\d{3})+(?![.,]?\\d))",
+                      #"(?<![\w.,])\d{2,5}\b(?![.,]\d)(?:\s(?:g|kg|mg|ml|l|oz|lbs|cups)\b)?"#]
         case .name: [#"(?-i:(?:(?:Dr|Mr|Ms|Mrs|Prof)\.?\s)?[A-Z][a-z]+(?:\s[A-Z][a-z]+)?)"#]
         case .code: []
         }
@@ -423,16 +440,38 @@ private func trim(_ range: NSRange, in text: String, _ set: CharacterSet = trimm
     let text = text as NSString, isOut = { (at: Int) in Unicode.Scalar(text.character(at: at)).map(set.contains) ?? false }
     var start = range.location, end = range.upperBound
     while start < end, isOut(start) { start += 1 }
-    while end > start, isOut(end - 1) { end -= 1 }
+    // "Foo_(bar)" keeps its bracket, and a key its equals signs.
+    let isOpen = text.range(of: "(", range: NSRange(location: start, length: end - start)).location != NSNotFound
+    while end > start, isOut(end - 1), text.character(at: end - 1) != 61, !isOpen || text.character(at: end - 1) != 41 { end -= 1 }
     return NSRange(location: start, length: end - start)
 }
 
-private func answer(in clause: Parts.Clause, of line: String, _ asked: Asked, hasLabel: Bool, isAsked: ([Int]) -> Bool) -> Value {
+/// The last word asked for, where most of them stand together. "Front door code 4411 and back door code 7782" has two such places.
+/// They are tied when both have the same words, as for "door code".
+private func anchor(_ clause: Parts.Clause, _ said: [Set<Int>], _ asked: Asked) -> (last: Int?, isTied: Bool) {
+    var places = [(last: Int, terms: Set<Int>)](), isNew = true
+    for (i, terms) in said.enumerated() {
+        if terms.isEmpty {
+            if clause.pieces[i].text.contains(where: \.isNumber) { isNew = true }
+        } else if isNew {
+            places.append((i, terms))
+            isNew = false
+        } else {
+            places[places.count - 1] = (i, places[places.count - 1].terms.union(terms))
+        }
+    }
+    func weight(_ terms: Set<Int>) -> Double { terms.reduce(0) { $0 + (Asked.generic.contains(asked.terms[$1]) ? 0.3 : 1) } }
+    guard let most = places.map({ weight($0.terms) }).max(), let best = places.last(where: { weight($0.terms) == most }) else { return (nil, false) }
+    return (best.last, places.filter { $0.terms == best.terms }.count > 1)
+}
+
+private func answer(in clause: Parts.Clause, of line: String, _ asked: Asked, hasLabel: Bool, said: [Set<Int>], last: Int?) -> Value {
     let pieces = clause.pieces
-    let nothing = Value(range: trim(NSRange(location: 0, length: (clause.text as NSString).length), in: clause.text))
+    // "Milk" does not answer "milk".
+    let nothing = Value(range: trim(NSRange(location: 0, length: (clause.text as NSString).length), in: clause.text),
+                        isUnsure: pieces.indices.allSatisfy { pieces[$0].words.isEmpty || !said[$0].isEmpty })
     func span(_ first: Int, _ last: Int) -> NSRange { trim(NSUnionRange(pieces[first].range, pieces[last].range), in: clause.text) }
-    let last = pieces.lastIndex { isAsked($0.words) }
-    if !secretWords.isDisjoint(with: asked.terms) { return secret(clause, line, hasLabel: hasLabel) ?? nothing }
+    if !secretWords.isDisjoint(with: asked.terms) { return secret(clause, line, hasLabel: hasLabel, last: last) ?? nothing }
     if let shape = asked.shape, shape != .code {
         let hits = shape.all(in: clause.text)
         guard !hits.isEmpty else { return nothing }
@@ -483,17 +522,22 @@ private func answer(in clause: Parts.Clause, of line: String, _ asked: Asked, ha
 }
 
 /// A password stands after its label, or second in "name / password".
-private func secret(_ clause: Parts.Clause, _ line: String, hasLabel: Bool) -> Value? {
+private func secret(_ clause: Parts.Clause, _ line: String, hasLabel: Bool, last: Int?) -> Value? {
     let pieces = clause.pieces, marks = CharacterSet(charactersIn: ",;=:()")
-    let isLabel = { (piece: Parts.Piece) in !secretWords.isDisjoint(with: split(piece.text)) }
+    let labels = pieces.map { piece in piece.text.utf8.count > 40 ? [] : secretWords.intersection(split(piece.text)) }
     let isSecret = { (piece: Parts.Piece) in
         piece.text.count >= 4 && (piece.text.contains(where: \.isNumber) || piece.text.dropLast().contains { "-._!@#$%*".contains($0) })
     }
-    if let label = pieces.lastIndex(where: isLabel) {
+    let named = pieces.indices.filter { !labels[$0].subtracting(["wifi", "wlan"]).isEmpty }
+    if let at = last ?? labels.lastIndex { !$0.isEmpty } {
+        // In "home wifi pw maple-22 and guest pw birch-99" the first label after the words asked for, unless one is right before them.
+        let before = named.last { $0 < at }, next = named.first { $0 >= at }
+        let isBefore = before.map { !pieces[$0..<at].contains(where: isSecret) } ?? false
+        let label = isBefore ? at : next ?? before ?? labels.lastIndex { !$0.isEmpty } ?? at, isNamed = !named.isEmpty
         let rest = pieces[(label + 1)...].drop { ["is", "=", ":", "there", "-", "now"].contains($0.text.lowercased()) }
-        let isNamed = !secretWords.subtracting(["wifi", "wlan"]).isDisjoint(with: split(pieces[label].text))
         if let value = rest.first(where: isSecret) ?? (isNamed && rest.count == 1 ? rest.first : nil) {
-            return Value(range: trim(value.range, in: clause.text, marks), fits: isNamed || !line.contains(" / "), isNext: isNamed)
+            return Value(range: trim(value.range, in: clause.text, marks), fits: isNamed || !line.contains(" / "), isNext: isNamed,
+                         isUnsure: last == nil && named.count > 1)
         }
     }
     if pieces.count == 1, isSecret(pieces[0]), hasLabel || line.hasSuffix(" / " + clause.text) {
