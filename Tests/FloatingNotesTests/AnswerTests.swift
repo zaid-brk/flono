@@ -157,6 +157,31 @@ final class AnswerTests: XCTestCase {
         XCTAssertEqual(try ask("toner").compactMap(\.answer), ["TN-760"])
     }
 
+    func testTheNewValueOfALineWithBoth() throws {
+        for (text, query, value) in [
+            ("meeting moved from 3pm to 4pm", "meeting time", "4pm"), ("standup moved from 9:30 to 10:15", "standup", "10:15"),
+            ("dentist appt moved from Jan 5 to Jan 12", "dentist appt", "Jan 12"), ("launch date Nov 18, pushed to Dec 2", "launch date", "Dec 2"),
+            ("rent went up from $1,900 to $2,050", "rent", "$2,050"), ("rent used to be $1,900, now its $2,050", "rent", "$2,050"),
+            ("gate code was 3302, now 4411", "gate code", "4411"), ("gate code changed from 3302 to 4411", "gate code", "4411"),
+            ("gate code 3302 -> 4411", "gate code", "4411"), ("gate code isn't 3302 anymore, it's 4411", "gate code", "4411"),
+            ("old gate code 3302, new gate code 4411", "gate code", "4411"), ("wifi password was maple-22, now birch-99", "wifi password", "birch-99"),
+            ("mum's phone changed from 555-0102 to 555-0127", "mum phone", "555-0127"), ("mum's old phone 555-0102, new one 555-0127", "mum phone", "555-0127"),
+            // These have the new one first, or another thing after it.
+            ("rent is $2,050 (was $1,900)", "rent", "$2,050"), ("launch moved to Dec 2 from Nov 18", "launch date", "Dec 2"),
+            ("gate code is now 4411, not 3302", "gate code", "4411"), ("garage code 7730, new shed code 8841", "garage code", "7730"),
+            ("passport expires 04/2031", "passport expires", "04/2031"),
+        ] { XCTAssertEqual(facts(query, text).first.map { $0.isAnswer ? (text as NSString).substring(with: $0.range) : "unsure" }, value, text) }
+        XCTAssertFalse(facts("meeting time", "meeting 3pm, moved to Friday").contains(where: \.isAnswer))
+    }
+
+    func testADateDoesNotReplaceAModel() throws {
+        try add("", "toner is TN-760\nwifi password maple-22")
+        try add("", "replaced the toner June 4")
+        try add("", "wifi password changed 12/04")
+        XCTAssertEqual(try ask("toner").compactMap(\.answer), ["TN-760"])
+        XCTAssertFalse(try ask("wifi password").contains { $0.answer == "12/04" })
+    }
+
     func testARowWithAPileOfAccents() throws {
         try add("", "\u{2610} " + String(repeating: "\u{301}", count: 400) + " milk code 4")
         for row in try ask("milk") { _ = excerpt(of: try XCTUnwrap(row.fact)) }

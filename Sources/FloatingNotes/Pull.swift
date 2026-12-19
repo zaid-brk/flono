@@ -167,12 +167,19 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
                 let fits = asked.shape == nil || value.fits
                 // "Office door code" must not be answered with the extension of whoever fixes the door.
                 let hasCode = !asked.terms.contains("code") || (line.words + (hasLabel ? note.lines[number - 1].words : [])).contains { codes[$0] > 0 }
-                let isAnswer = isNear && fits && hasCode && isOwn && !isOthers && value.range.length > 0 && !value.isUnsure && !isTied && (isSaid || asked.shape?.isDistinct == true)
+                var place = NSRange(location: clause.start + value.range.location, length: value.range.length), isUnsure = value.isUnsure, isReplaced = false
+                if !value.isWhole {
+                    switch replacement(of: place, in: line.text, asked) {
+                    case .none: break
+                    case .unclear: isUnsure = true
+                    case let .value(range): (place, isReplaced, isUnsure) = (range, true, false)
+                    }
+                }
+                let text = (line.text as NSString).substring(with: place)
+                let isAnswer = isNear && fits && hasCode && isOwn && !isOthers && place.length > 0 && !isUnsure && !isTied && (isSaid || asked.shape?.isDistinct == true)
                 score = score / whole + (fits ? 0.25 : 0) + (value.isNext ? 0.1 : 0) + (value.isExact ? 0.1 : 0) - (isOthers ? 0.15 : 0)
-                found.append((Fact(value: (clause.text as NSString).substring(with: value.range), line: line.text,
-                                   range: NSRange(location: clause.start + value.range.location, length: value.range.length), start: line.start,
-                                   note: index, image: line.image, isAnswer: isAnswer), score,
-                              fits && isSaid && !value.isWhole && covered >= 0.5 && (isMoved || clause.words.contains(where: changes.contains))))
+                found.append((Fact(value: text, line: line.text, range: place, start: line.start, note: index, image: line.image, isAnswer: isAnswer), score,
+                              fits && isSaid && !value.isWhole && covered >= 0.5 && (isMoved || isReplaced || clause.words.contains(where: changes.contains))))
             }
         }
     }
@@ -184,6 +191,10 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ 
     // "The combo is now 28-5-19" goes before an old combo. If it misses a word that was asked for, nothing is certain,
     // and neither is it when a note edited later says something else.
     let old = best.filter { $0.fact.isAnswer && !$0.isNews }
+    // "Replaced the toner June 4" does not say which toner it is now.
+    if best.contains(where: \.isNews), let value = old.first?.fact.value, !isDate(value) {
+        for i in best.indices where best[i].isNews && isDate(best[i].fact.value) { (best[i].isNews, best[i].fact.isAnswer) = (false, false) }
+    }
     if let at = best.firstIndex(where: { $0.isNews && $0.fact.isAnswer }) ?? best.firstIndex(where: \.isNews),
        let first = old.first, !old.contains(where: { $0.fact.value == best[at].fact.value }) {
         var news = best[at]
@@ -346,7 +357,7 @@ private enum Shape: CaseIterable {
         case .phone: [#"(?<!\d)(?:\+\d{1,3}\s?)?(?:\(\d{2,5}\)\s?|\d{2,5}[\s.-])\d{3,4}[\s.-]?\d{3,4}\b"#, #"\b\d{3}[.-]\d{4}\b"#]
         case .address: [#"\d+[a-z]?\s(?:[\w']+\s){1,3}(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd|way|court|ct|square|sq|place|pl|terrace|close|row)\b(?:,\s(?-i:[A-Z][a-z]+))?"#,
                         #"(?:rua|rue|via|calle|avenida|avenue|plaza|piazza)\s(?:[\w']+\s){1,4}\d+"#, #"\b\w{1,40}(?:strasse|stra\u00dfe|weg|straat)\s\d+"#]
-        case .date: ["(?:\\b\(weekday),?\\s)?\\b(?:\(month)\\s\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s\(month)\\b(?:,?\\s\\d{4})?|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?)\(after)",
+        case .date: ["(?:\\b\(weekday),?\\s)?\\b(?:\(month)\\s\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s\(month)\\b(?:,?\\s\\d{4})?|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/(?:19|20)\\d{2}(?!\\d)|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?(?!\\d))\(after)",
                      "\\b\(month)\\s\\d{4}\\b", "\\b\(weekday)\\b\(after)", #"\b\d{1,2}(?:st|nd|rd|th)\b"#, clock]
         case .time: ["(?:\\b\(weekday)\\s)?\(clock)"]
         case .link: [#"https?://\S+|www\.\S+"#, #"\b[\w-]{1,63}(?:\.[\w-]{1,63}){0,4}\.(?:com|org|net|io|app|dev|example)\b\S*"#]
@@ -537,12 +548,62 @@ private func answer(in clause: Parts.Clause, of line: String, _ asked: Asked, ha
     return before.map { Value(range: run($0).range, fits: true, isUnsure: last - $0 > 2) } ?? nothing
 }
 
+private enum Replacement { case none, unclear, value(NSRange) }
+
+private let moving = Asked.moves.union(["slipped", "bumped", "shifted", "delayed", "raised", "dropped", "went", "rose", "increased"])
+private let cues: Set = ["now", "new", "anymore", "currently", "to"]
+private let joining: Set = ["and", "but", "so", "it", "its", "is", "has", "been", "got", "then", "the", "a", "at", "on", "one", "back", "up", "down", "for", "was",
+                            "last", "year", "month", "week", "before", "until", "previously", "originally"]
+
+private func isDate(_ value: String) -> Bool { value.contains(where: \.isNumber) && Shape.date.all(in: value).first?.range.location == 0 }
+
+/// The value that a line gives in place of an older one: "gate code was 3302, now 4411", or "moved from 3pm to 4pm".
+/// Only words that join the two may stand between them, or else it is unclear whether they belong together.
+private func replacement(of old: NSRange, in line: String, _ asked: Asked) -> Replacement {
+    let text = line as NSString, tail = NSRange(location: old.upperBound, length: min(text.length - old.upperBound, 120))
+    guard tail.length > 3, asked.terms.allSatisfy({ !["old", "previous"].contains($0) }) else { return .none }
+    let value = text.substring(with: old), after = text.substring(with: tail)
+    guard after.contains("->") || after.contains("=>") || after.contains("\u{2192}") || !cues.isDisjoint(with: split(after)) else { return .none }
+    let before = split(text.substring(with: NSRange(location: max(0, old.location - 120), length: min(old.location, 120))))
+    func isClock(_ text: String) -> Bool { text.range(of: #"^\d{1,2}(?:[:.]\d{2}|\s?[ap]m)"#, options: [.regularExpression, .caseInsensitive]) != nil }
+    let isDate = isDate(value)
+    let shape: Shape? = isDate ? .date : value.contains(where: { "$\u{20AC}\u{A3}".contains($0) }) ? .money : asked.shape == .code ? nil : asked.shape
+    let hits = shape.map { $0.all(in: after).map(\.range) } ?? []
+    var isMoving = !moving.isDisjoint(with: before), hasCue = false, isClear = true, start = after.startIndex
+    while let first = after[start...].firstIndex(where: { !" ,;.()".contains($0) }) {
+        let end = after[first...].firstIndex(of: " ") ?? after.endIndex, token = String(after[first..<end]), words = split(token)
+        if hasCue {
+            let at = NSRange(first..<end, in: after)
+            let range = shape == nil ? (token.contains(where: \.isNumber) || (!secretWords.isDisjoint(with: asked.terms) && token.count >= 4 && token.contains { "-._!@#$%*".contains($0) }) ? at : nil)
+                : hits.first { $0.location == at.location }
+            if let range {
+                let new = trim(NSRange(location: tail.location + range.location, length: range.length), in: line)
+                return !isClear || isDate && isClock(value) != isClock(text.substring(with: new)) ? .unclear : .value(new)
+            }
+            // "Moved to Friday" makes the old one wrong even so.
+            if !words.allSatisfy({ joining.contains($0) || $0 == "to" || asked.terms.contains($0) || labels.contains($0) }) { return isMoving ? .unclear : .none }
+        } else if ["->", "=>", "\u{2192}"].contains(token) {
+            hasCue = true
+            // It may also go from one time to the next.
+            if isDate { isClear = false }
+        } else if words == ["to"] ? isMoving : !cues.isDisjoint(with: words) {
+            hasCue = true
+        } else if !moving.isDisjoint(with: words) {
+            isMoving = true
+        } else if !words.allSatisfy({ joining.contains($0) || asked.terms.contains($0) }) {
+            isClear = false
+        }
+        start = end
+    }
+    return .none
+}
+
 /// A password stands after its label, or second in "name / password".
 private func secret(_ clause: Parts.Clause, _ line: String, hasLabel: Bool, last: Int?) -> Value? {
     let pieces = clause.pieces, marks = CharacterSet(charactersIn: ",;=:()")
     let labels = pieces.map { piece in piece.text.utf8.count > 40 ? [] : secretWords.intersection(split(piece.text)) }
     let isSecret = { (piece: Parts.Piece) in
-        piece.text.count >= 4 && (piece.text.contains(where: \.isNumber) || piece.text.dropLast().contains { "-._!@#$%*".contains($0) })
+        piece.text.count >= 4 && piece.text.range(of: #"^\d{1,2}/\d{1,4}(?:/\d{2,4})?$"#, options: .regularExpression) == nil && (piece.text.contains(where: \.isNumber) || piece.text.dropLast().contains { "-._!@#$%*".contains($0) })
     }
     let named = pieces.indices.filter { !labels[$0].subtracting(["wifi", "wlan"]).isEmpty }
     if let at = last ?? labels.lastIndex { !$0.isEmpty } {
