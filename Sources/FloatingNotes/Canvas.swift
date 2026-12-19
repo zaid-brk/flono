@@ -66,6 +66,14 @@ final class Picture: NSImageView {
     // Over the blur, views are blended with what is behind them, which washes the picture out.
     override var allowsVibrancy: Bool { false }
 
+    /// Outlined for a moment, without taking the keyboard, where Delete would remove it.
+    func pointOut() {
+        chosen = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            if let self { self.chosen = self.window?.firstResponder === self }
+        }
+    }
+
     private var corner: CGRect { CGRect(x: bounds.maxX - 14, y: bounds.maxY - 14, width: 14, height: 14) }
 
     override func resetCursorRects() {

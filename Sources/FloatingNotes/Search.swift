@@ -17,6 +17,7 @@ func search(_ query: String, in notes: [Note], _ store: Store) -> Found {
     let pool = matching(notes, all.filter { $0.first == "#" }.joined(separator: " "))
     guard !words.isEmpty else { return Found(notes: pool) }
     let phrase = words.joined(separator: " ")
+    let pictures = { (note: Note) in note.images.compactMap { store.words(inImage: $0.id) }.joined(separator: "\n") }
     let byID = Dictionary(pool.map { ($0.id, $0) }) { first, _ in first }
     func indexed(_ choices: [[String]]) throws -> [Note] { try store.search(choices).compactMap { byID[$0] } }
 
@@ -35,7 +36,7 @@ func search(_ query: String, in notes: [Note], _ store: Store) -> Found {
             }
             let known = Set(hits.map(\.id))
             // A whole sentence can be one word of the index there, so read the notes instead.
-            let more = joined ? matching(pool, phrase) : try indexed(inside)
+            let more = joined ? matching(pool, phrase, pictures) : try indexed(inside)
             hits += ranked(more.filter { !known.contains($0.id) }, phrase)
             guard hits.isEmpty else { return Found(notes: hits, words: words) }
 
@@ -46,7 +47,7 @@ func search(_ query: String, in notes: [Note], _ store: Store) -> Found {
                          words: zip(inside, meant).flatMap { $0 == $1 ? [$0[0]] : $1 })
         } catch {}
     }
-    return Found(notes: ranked(matching(pool, phrase), phrase), words: words)
+    return Found(notes: ranked(matching(pool, phrase, pictures), phrase), words: words)
 }
 
 private func isIndexed(_ word: String) -> Bool {
@@ -119,8 +120,24 @@ func place(of words: [String], in string: String) -> NSRange? {
     return best?.range
 }
 
+/// The image a search found, with the line in it, when the note itself does not have the words.
+func picture(of words: [String], in note: Note, _ read: (UUID) -> String?) -> (id: UUID, line: String)? {
+    func holdsAll(_ text: String) -> Bool { matches(of: words, in: text).count == words.count }
+    guard !words.isEmpty, !note.images.isEmpty, !holdsAll(note.title + "\n" + note.text) else { return nil }
+    let found = note.images.compactMap { image in
+        read(image.id).flatMap { text in
+            place(of: words, in: text).map { (image.id, (text as NSString).substring(with: (text as NSString).lineRange(for: $0)), holdsAll(text)) }
+        }
+    }
+    // Some of the words in the text count for more than the same few in an image.
+    let inText = place(of: words, in: note.text) != nil || !matches(of: words, in: note.title).isEmpty
+    guard let best = found.first(where: \.2) ?? (inText ? nil : found.first) else { return nil }
+    return (best.0, String(best.1.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)))
+}
+
 /// One line of the note to show under its title: the one with the match, or else the first that is not the title.
-func excerpt(of note: Note, _ words: [String]) -> String? {
+func excerpt(of note: Note, _ words: [String], _ read: (UUID) -> String? = { _ in nil }) -> String? {
+    if let found = picture(of: words, in: note, read) { return "Image: " + found.line }
     let text = note.text as NSString
     let titled = note.title.contains { !$0.isWhitespace }
     func clean(_ range: NSRange) -> String {

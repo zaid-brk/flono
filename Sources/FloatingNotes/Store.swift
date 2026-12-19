@@ -127,6 +127,8 @@ final class Store {
         self.url = url
         try execute("CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, document BLOB NOT NULL)")
         try execute("CREATE TABLE IF NOT EXISTS images(id TEXT PRIMARY KEY, bytes BLOB NOT NULL)")
+        // The words in each image. An image never changes, so what was read stays right for as long as it exists.
+        try execute("CREATE TABLE IF NOT EXISTS seen(id TEXT PRIMARY KEY, words TEXT NOT NULL)")
         // What saved notes held before. The time a version was kept decides when it goes.
         try execute("""
             CREATE TABLE IF NOT EXISTS versions(id INTEGER PRIMARY KEY, note TEXT NOT NULL, document BLOB NOT NULL,
@@ -140,7 +142,7 @@ final class Store {
         try execute("PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
         if version == 0, (try? execute("VACUUM")) != nil, (try? execute("PRAGMA user_version = 1")) != nil { version = 1 }
         // Notes must open even if the index cannot be built. Search then looks through the notes themselves.
-        hasIndex = version > 1 || (version == 1 && (try? buildIndex()) != nil)
+        hasIndex = version > 2 || (version > 0 && (try? buildIndex()) != nil)
     }
 
     /// Only the store queue uses this after launch.
@@ -157,7 +159,7 @@ final class Store {
             && ![SQLITE_BUSY, SQLITE_LOCKED, SQLITE_FULL, SQLITE_IOERR, SQLITE_READONLY, SQLITE_NOMEM,
                  SQLITE_CANTOPEN, SQLITE_PERM].contains(error.code) {
             try transaction {
-                for name in ["replace", "add", "remove"] { try execute("DROP TRIGGER IF EXISTS words_\(name)") }
+                for name in ["replace", "add", "remove", "seen"] { try execute("DROP TRIGGER IF EXISTS words_\(name)") }
                 try execute("PRAGMA user_version = 1")
             }
             hasIndex = false
@@ -186,7 +188,9 @@ final class Store {
         func words(_ row: String) -> String {
             """
             SELECT \(row)rowid, \(row)id, json_extract(CAST(\(row)document AS TEXT), '$.title'),
-                json_extract(CAST(\(row)document AS TEXT), '$.text')
+                json_extract(CAST(\(row)document AS TEXT), '$.text'),
+                (SELECT group_concat(seen.words, char(10)) FROM json_each(CAST(\(row)document AS TEXT), '$.images') AS image
+                    JOIN seen ON seen.id = json_extract(image.value, '$.id'))
             """
         }
         func listed(_ row: String) -> String {
@@ -196,16 +200,17 @@ final class Store {
             """
         }
         try transaction {
+            for name in ["replace", "add", "remove", "seen"] { try execute("DROP TRIGGER IF EXISTS words_\(name)") }
             try execute("DROP TABLE IF EXISTS terms")
             try execute("DROP TABLE IF EXISTS words")
             try execute("""
-                CREATE VIRTUAL TABLE words USING fts5(id UNINDEXED, title, text, prefix = '1 2 3',
+                CREATE VIRTUAL TABLE words USING fts5(id UNINDEXED, title, text, pictures, prefix = '1 2 3',
                     tokenize = 'unicode61 remove_diacritics 2')
                 """)
             // Otherwise the words of an erased note stay in the file for a while. Needs SQLite 3.42.
             try? execute("INSERT INTO words(words, rank) VALUES ('secure-delete', 1)")
             try execute("CREATE VIRTUAL TABLE terms USING fts5vocab(words, row)")
-            try execute("INSERT INTO words(rowid, id, title, text) \(words("")) FROM notes \(listed(""))")
+            try execute("INSERT INTO words(rowid, id, title, text, pictures) \(words("")) FROM notes \(listed(""))")
             // Replacing a row does not run delete triggers, so the old words go before the insert.
             try execute("""
                 CREATE TRIGGER words_replace BEFORE INSERT ON notes BEGIN
@@ -214,7 +219,7 @@ final class Store {
                 """)
             try execute("""
                 CREATE TRIGGER words_add AFTER INSERT ON notes BEGIN
-                    INSERT INTO words(rowid, id, title, text) \(words("new.")) \(listed("new."));
+                    INSERT INTO words(rowid, id, title, text, pictures) \(words("new.")) \(listed("new."));
                 END
                 """)
             try execute("""
@@ -222,7 +227,15 @@ final class Store {
                     DELETE FROM words WHERE rowid = old.rowid;
                 END
                 """)
-            try execute("PRAGMA user_version = 2")
+            // An image is read after its note is written, so the note is indexed again then.
+            try execute("""
+                CREATE TRIGGER words_seen AFTER INSERT ON seen WHEN new.words <> '' BEGIN
+                    DELETE FROM words WHERE rowid IN (SELECT rowid FROM notes WHERE instr(document, new.id) > 0);
+                    INSERT INTO words(rowid, id, title, text, pictures) \(words("")) FROM notes \(listed(""))
+                        AND instr(document, new.id) > 0;
+                END
+                """)
+            try execute("PRAGMA user_version = 3")
         }
     }
 
@@ -243,8 +256,8 @@ final class Store {
             "(" + group.map { "\"\($0.replacingOccurrences(of: "\"", with: "\"\""))\"*" }.joined(separator: " OR ") + ")"
         }.joined(separator: " AND ")
         var found = [UUID]()
-        // A word in the title counts for more.
-        try indexQuery("SELECT id FROM words WHERE words MATCH ? ORDER BY bm25(words, 0, 8, 1)", query) {
+        // A word in the title counts for more, and one in an image for less.
+        try indexQuery("SELECT id FROM words WHERE words MATCH ? ORDER BY bm25(words, 0, 8, 1, 0.5)", query) {
             if let id = UUID(uuidString: $0) { found.append(id) }
         }
         return found
@@ -601,6 +614,35 @@ final class Store {
         }
     }
 
+    /// An image whose words have not been read yet.
+    func unread() throws -> (id: UUID, bytes: Data)? {
+        var found: UUID?
+        try queue.sync {
+            try execute("SELECT id FROM images WHERE id NOT IN (SELECT id FROM seen) LIMIT 1") { stmt in
+                found = sqlite3_column_text(stmt, 0).flatMap { UUID(uuidString: String(cString: $0)) }
+            }
+        }
+        guard let found, let bytes = try image(found) else { return nil }
+        return (found, bytes)
+    }
+
+    /// Keeps the words of an image, also when there are none, so that it is read only once.
+    func keep(_ words: String, readIn image: UUID) throws {
+        try queue.sync {
+            try saving { try execute("INSERT OR IGNORE INTO seen VALUES ('\(image.uuidString)', ?)", text: words) }
+        }
+    }
+
+    func words(inImage id: UUID) -> String? {
+        queue.sync {
+            var found: String?
+            try? execute("SELECT words FROM seen WHERE id = ?", key: id) { stmt in
+                found = sqlite3_column_text(stmt, 0).map { String(cString: $0) }
+            }
+            return found
+        }
+    }
+
     /// Removes images no note refers to, such as ones deleted from a note or belonging to an erased note.
     /// Run at launch only, while no undo can bring one back.
     func dropUnusedImages() throws {
@@ -609,6 +651,7 @@ final class Store {
                 DELETE FROM images WHERE NOT EXISTS (SELECT 1 FROM notes WHERE instr(notes.document, images.id) > 0)
                     AND NOT EXISTS (SELECT 1 FROM versions WHERE instr(versions.document, images.id) > 0)
                 """)
+            try execute("DELETE FROM seen WHERE id NOT IN (SELECT id FROM images)")
         }
     }
 

@@ -603,6 +603,14 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         editor.showFindIndicator(for: match)
     }
 
+    /// Scrolls to an image and outlines it for a moment.
+    func jump(toImage id: UUID) {
+        finishResize()
+        guard let picture = editor.pictures.first(where: { $0.id == id }) else { return }
+        editor.scrollToVisible(picture.frame.insetBy(dx: 0, dy: -12))
+        picture.pointOut()
+    }
+
     /// The system's find bar, which also handles Escape and Return.
     private func find(_ action: NSTextFinder.Action) {
         if editor.ink.drawing { toggleDrawing() }
