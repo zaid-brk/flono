@@ -1,0 +1,140 @@
+import AppKit
+import XCTest
+@testable import FloatingNotes
+
+final class AnswerTests: XCTestCase {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    private var store: Store!
+    private let reader = Reader()
+
+    override func setUpWithError() throws { store = try Store(url: folder.appending(path: "notes.sqlite")) }
+
+    override func tearDown() {
+        store = nil
+        try? FileManager.default.removeItem(at: folder)
+        super.tearDown()
+    }
+
+    @discardableResult
+    private func add(_ title: String, _ text: String, image: String? = nil) throws -> Note {
+        var note = Note(text: text, saved: true, title: title)
+        if let image {
+            let id = UUID()
+            try store.saveImage(Data("picture".utf8), as: id)
+            try store.keep(image, readIn: id)
+            note.images = [Placed(id: id, frame: CGRect(x: 10, y: 900, width: 100, height: 50))]
+        }
+        try store.flush(note)
+        return note
+    }
+
+    private func ask(_ query: String) throws -> [Row] { rows(query, in: try store.load(), store, reader).rows }
+
+    func testAnswersComeBeforeNotesThatOnlyHoldTheWords() throws {
+        try add("Cabin trip", "Bring firewood\nWifi is PineLodge, password maple-tractor-19")
+        try add("Ideas", "a cabin with good wifi")
+        let rows = try ask("cabin wifi")
+        XCTAssertEqual(rows.map(\.note.title), ["Cabin trip", "Ideas"])
+        XCTAssertEqual(rows.map(\.answer), ["maple-tractor-19", nil])
+    }
+
+    func testTitlesStayFirst() throws {
+        try add("Home", "garage code 7730")
+        try add("Garage", "sweep it")
+        XCTAssertEqual(try ask("garage").map(\.note.title), ["Garage", "Home"])
+    }
+
+    func testClosestLinesSaySoAndGiveNoAnswer() throws {
+        try add("Car", "plate KLM 4821")
+        let row = try XCTUnwrap(ask("boat plate").first)
+        XCTAssertNil(row.answer)
+        let shown = excerpt(of: try XCTUnwrap(row.fact))
+        XCTAssertEqual(shown.line, "Closest: plate KLM 4821")
+        XCTAssertNil(shown.answer)
+    }
+
+    func testAChangedNoteGivesTheNewAnswer() throws {
+        var note = try add("Home", "garage code 7730")
+        XCTAssertEqual(try ask("garage code").first?.answer, "7730")
+        note.text = "garage code 9914"
+        try store.flush(note)
+        XCTAssertEqual(try ask("garage code").map(\.answer), ["9914"])
+    }
+
+    func testManyNewNotesAreReadInTheBackground() throws {
+        let notes = (0..<300).map { (id: UUID(), page: Page(title: "Note \($0)", text: "garage code \(7000 + $0)", images: [])) }
+        let ready = expectation(description: "ready")
+        reader.prepare(notes) { ready.fulfill() }
+        XCTAssertEqual(reader.pull("garage code", from: notes), [])
+        wait(for: [ready], timeout: 5)
+        XCTAssertEqual(reader.pull("note 41 garage code", from: notes).first?.value, "7041")
+        // Few changes are read at once.
+        reader.prepare(notes + [(UUID(), Page(title: "", text: "shed code 12", images: []))]) { XCTFail() }
+    }
+
+    func testTagsNarrowTheNotes() throws {
+        var home = try add("Home", "alarm code 7730")
+        home.tags = ["home"]
+        try store.flush(home)
+        try add("Work", "alarm code 1122")
+        XCTAssertEqual(try ask("#home alarm code").compactMap(\.answer), ["7730"])
+    }
+
+    func testLongLinesAreCutNearTheAnswer() throws {
+        try add("Plumber", "\u{2610} " + String(repeating: "he talked for a while about pipes ", count: 4) + "and the shutoff code is 5580 by the way")
+        let fact = try XCTUnwrap(ask("shutoff code").first?.fact), shown = excerpt(of: fact)
+        XCTAssertTrue(shown.line.hasPrefix("\u{2026}"), shown.line)
+        XCTAssertEqual((shown.line as NSString).substring(with: try XCTUnwrap(shown.answer)), "5580")
+        let short = excerpt(of: Fact(value: "5580", line: "\u{2610} code 5580", note: 0, image: nil, isAnswer: true))
+        XCTAssertEqual(short.line, "code 5580")
+        XCTAssertEqual(short.answer, NSRange(location: 5, length: 4))
+    }
+
+    @MainActor func testCommandCCopiesOnlyAnswersAndReturnOpensThere() throws {
+        _ = NSApplication.shared
+        let app = App(), suite = UUID().uuidString, board = NSPasteboard(name: .init(UUID().uuidString))
+        app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let text = "Bring firewood\nWifi is PineLodge, password maple-tractor-19"
+        let cabin = try add("Cabin trip", text), pass = try add("Iceland", "pack warm", image: "Boarding pass\nGate 47 Seat 12A")
+        app.store = store
+        app.list.clipboard = board
+        defer {
+            board.releaseGlobally()
+            app.list.orderOut(nil)
+            app.panels.forEach { $0.orderOut(nil) }
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        func type(_ words: String) {
+            app.showList()
+            app.list.filter.stringValue = words
+            // As after typing, with nothing selected.
+            app.list.filter.currentEditor()?.selectedRange = NSRange(location: words.utf16.count, length: 0)
+            app.list.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        }
+        func copy() throws {
+            _ = app.list.performKeyEquivalent(with: try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: app.list.windowNumber, context: nil,
+                characters: "c", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8)))
+        }
+        type("cabin wifi")
+        try copy()
+        XCTAssertEqual(board.string(forType: .string), "maple-tractor-19")
+        XCTAssertFalse(app.list.isVisible)
+
+        board.clearContents()
+        type("boat seat")
+        XCTAssertNil(app.list.rows.first?.answer)
+        try copy()
+        XCTAssertNil(board.string(forType: .string))
+
+        type("cabin wifi")
+        app.list.choose?(app.list.rows[0])
+        var panel = try XCTUnwrap(app.panels.first { $0.note.id == cabin.id })
+        XCTAssertEqual(panel.editor.selectedRange().location, (text as NSString).range(of: "maple-tractor-19").upperBound)
+        type("gate")
+        XCTAssertEqual(app.list.rows.first?.answer, "47")
+        app.list.choose?(app.list.rows[0])
+        panel = try XCTUnwrap(app.panels.first { $0.note.id == pass.id })
+        XCTAssertTrue(panel.editor.visibleRect.contains(try XCTUnwrap(panel.editor.pictures.first).frame))
+    }
+}

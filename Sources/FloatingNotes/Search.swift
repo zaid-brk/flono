@@ -9,6 +9,34 @@ struct Found {
     var words = [String]()
 }
 
+/// A row of the notes list: a note, or a line of it that fits what was asked.
+struct Row {
+    let note: Note
+    var fact: Fact?
+    var answer: String? { fact.flatMap { $0.isAnswer ? $0.value : nil } }
+}
+
+/// Notes with the words in their title, then answers, then other notes with the words. If that is little, the closest lines too.
+func rows(_ query: String, in notes: [Note], _ store: Store, _ reader: Reader) -> (rows: [Row], words: [String]) {
+    let found = search(query, in: notes, store), all = query.split(whereSeparator: \.isWhitespace).map(String.init)
+    let words = all.filter { $0.first != "#" }, phrase = words.joined(separator: " ")
+    guard !words.isEmpty else { return (found.notes.map { Row(note: $0) }, found.words) }
+    let pool = matching(notes, all.filter { $0.first == "#" }.joined(separator: " "))
+    let facts = reader.pull(phrase, from: pool.map { ($0.id, reader.page($0) { store.words(inImage: $0) }) })
+        .map { Row(note: pool[$0.note], fact: $0) }
+    let answers = facts.filter { $0.answer != nil }
+    let titled = found.notes.filter { $0.heading.range(of: phrase, options: loose) != nil }
+    var rows = titled.map { note in answers.first { $0.note.id == note.id } ?? Row(note: note) }
+    func add(_ more: [Row]) {
+        let known = Set(rows.map(\.note.id))
+        rows += more.filter { !known.contains($0.note.id) }
+    }
+    add(answers)
+    add(found.notes.map { Row(note: $0) })
+    if rows.count < 3 { add(facts.filter { $0.answer == nil }) }
+    return (rows, found.words.isEmpty ? words : found.words)
+}
+
 /// Looks for every word of the query in the index. Words like #school narrow the notes first.
 /// Without other words the notes keep the order they came in.
 func search(_ query: String, in notes: [Note], _ store: Store) -> Found {
@@ -118,6 +146,33 @@ func place(of words: [String], in string: String) -> NSRange? {
         at = line.upperBound
     }
     return best?.range
+}
+
+/// Where a fact stands in the text of its note: the answer itself, or else the first of the words asked for.
+func place(of fact: Fact, _ words: [String], in string: String) -> NSRange? {
+    let line = (string as NSString).range(of: fact.line)
+    guard line.location != NSNotFound else { return nil }
+    let hit = fact.isAnswer ? find(straight(fact.value), in: straight(string) as NSString, line) : place(of: words, in: fact.line).map {
+        NSRange(location: line.location + $0.location, length: $0.length)
+    }
+    return hit ?? line
+}
+
+/// The line of a fact, cut to fit a row, and where the answer is in it.
+func excerpt(of fact: Fact) -> (line: String, answer: NSRange?) {
+    let text = fact.line as NSString, whole = NSRange(location: 0, length: text.length)
+    let lead = (fact.isAnswer ? "" : "Closest: ") + (fact.image == nil ? "" : "Image: ")
+    var start = Mark(rawValue: fact.line.first ?? " ") == nil ? 0 : min(2, text.length)
+    let hit = fact.isAnswer ? find(straight(fact.value), in: straight(fact.line) as NSString, whole) : nil
+    var cut = ""
+    if let hit, hit.location > 30 {
+        let near = NSRange(location: hit.location - 24, length: 24), space = text.range(of: " ", range: near)
+        start = space.location == NSNotFound ? text.rangeOfComposedCharacterSequence(at: near.location).location : space.upperBound
+        cut = "\u{2026}"
+    }
+    let shown = lead + cut + text.substring(from: start)
+    let moved = (lead + cut).utf16.count - start
+    return (String(shown.prefix(240)), hit.map { NSRange(location: $0.location + moved, length: $0.length) })
 }
 
 /// The image a search found, with the line in it, when the note itself does not have the words.

@@ -1,10 +1,10 @@
 import Foundation
 
 /// The text Pull reads: a note's title, its text, and the words in its images.
-struct Page {
+struct Page: Equatable {
     let title: String
     let text: String
-    let image: String
+    let images: [String]
 }
 
 /// A line that may answer a question, with the part of it that looks like the answer. Both are copied word for word.
@@ -12,34 +12,117 @@ struct Fact: Equatable {
     let value: String
     let line: String
     let note: Int
-    let inImage: Bool
+    /// Which of the note's images it is in, if it is not in the text.
+    let image: Int?
     /// Every word asked for stands close to the value. Otherwise this is only one of the closest lines.
     let isAnswer: Bool
 }
 
-/// The lines that fit a few typed words, best first.
-func pull(_ query: String, from pages: [Page], limit: Int = 3) -> [Fact] {
-    let asked = Asked(query)
-    guard !asked.terms.isEmpty else { return [] }
-    let notes = pages.map(Parts.init)
-    let known = Set(notes.flatMap(\.words))
+/// Reads each note once and remembers its parts, so that typing does not wait for all of them every time.
+/// Only for the main thread.
+final class Reader {
+    private var kept = Kept()
+    private var isPreparing = false
+    private var images = [UUID: String]()
+
+    /// The words in an image never change, so each is fetched once.
+    func page(_ note: Note, _ read: (UUID) -> String?) -> Page {
+        Page(title: note.title, text: note.text, images: note.images.map { image in
+            if let words = images[image.id] { return words }
+            guard let words = read(image.id) else { return "" }
+            images[image.id] = words
+            return words
+        })
+    }
+
+    /// Reads many new notes in the background, and forgets those that are gone. Until it is done there are no answers.
+    func prepare(_ notes: [(id: UUID, page: Page)], done: @escaping () -> Void) {
+        guard !isPreparing else { return }
+        let ids = Set(notes.map(\.id))
+        kept.pages = kept.pages.filter { ids.contains($0.key) }
+        guard notes.lazy.filter({ self.kept.pages[$0.id]?.page != $0.page }).prefix(100).count == 100 else { return }
+        isPreparing = true
+        var copy = kept
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = copy.parts(of: notes)
+            DispatchQueue.main.async { [copy] in
+                self.kept = copy
+                self.isPreparing = false
+                done()
+            }
+        }
+    }
+
+    /// The lines that fit a few typed words, best first.
+    func pull(_ query: String, from notes: [(id: UUID, page: Page)], limit: Int = 3) -> [Fact] {
+        let asked = Asked(query)
+        guard !asked.terms.isEmpty, !isPreparing else { return [] }
+        let parts = kept.parts(of: notes)
+        return rank(asked, parts, kept.vocabulary, limit)
+    }
+}
+
+private struct Kept {
+    var pages = [UUID: (page: Page, parts: Parts)]()
+    private(set) var vocabulary = Vocabulary()
+
+    mutating func parts(of notes: [(id: UUID, page: Page)]) -> [Parts] {
+        notes.map { id, page in
+            if let kept = pages[id], kept.page == page { return kept.parts }
+            let parts = Parts(page, &vocabulary)
+            pages[id] = (page, parts)
+            return parts
+        }
+    }
+}
+
+/// Every word of the notes once, so that a typed word is compared with each of them only once.
+private struct Vocabulary {
+    private(set) var words = [String]()
+    private var numbers = [String: Int]()
+
+    mutating func number(_ word: String) -> Int {
+        if let number = numbers[word] { return number }
+        numbers[word] = words.count
+        words.append(word)
+        return words.count - 1
+    }
+
+    func strengths(_ term: String) -> [Double] {
+        let isKnown = numbers[term] != nil
+        return words.map { strength(term, word: $0, isKnown: isKnown) }
+    }
+}
+
+private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: Vocabulary, _ limit: Int) -> [Fact] {
+    let tables = asked.terms.map(vocabulary.strengths), codes = vocabulary.strengths("code")
+    func meets(_ term: Int, _ words: [Int]) -> Double { words.reduce(0) { max($0, tables[term][$1]) } }
+    func isSaid(_ term: Int, _ words: [Int]) -> Bool { words.contains { tables[term][$0] > 0 } }
+    func isAsked(_ words: [Int]) -> Bool { tables.indices.contains { isSaid($0, words) } }
     // A word found in few notes says more about which note is meant than one found in many.
-    let weights = asked.terms.map { term -> Double in
-        let count = notes.filter { strength(term, in: $0.words, known) > 0 }.count
+    let weights = asked.terms.enumerated().map { number, term -> Double in
+        let count = notes.filter { isSaid(number, $0.words) }.count
         return log(1 + Double(notes.count) / Double(max(count, 1))) * (Asked.generic.contains(term) ? 0.3 : 1)
     }
     let whole = weights.reduce(0, +)
     var found = [(fact: Fact, score: Double)]()
+    var promising = [(index: Int, anywhere: [Double], score: Double)]()
     for (index, note) in notes.enumerated() {
-        let anywhere = asked.terms.map { strength($0, in: note.words, known) }
-        guard anywhere.contains(where: { $0 > 0 }) else { continue }
-        let heading = asked.terms.map { strength($0, in: note.heading, known) }
-        let inLines = note.lines.map { line in asked.terms.map { strength($0, in: line.words, known) } }
+        let anywhere = tables.indices.map { meets($0, note.words) }
+        let score = zip(weights, anywhere).reduce(0) { $0 + $1.0 * $1.1 }
+        if score > 0 { promising.append((index, anywhere, score)) }
+    }
+    // Looking at lines is the slow part, and nobody reads past a few.
+    if promising.count > 200 { promising = Array(promising.sorted { ($0.score, -$0.index) > ($1.score, -$1.index) }.prefix(200)).sorted { $0.index < $1.index } }
+    for (index, anywhere, _) in promising {
+        let note = notes[index]
+        let heading = tables.indices.map { meets($0, note.heading) }
+        let inLines = note.lines.map { line in tables.indices.map { meets($0, line.words) } }
         for (number, line) in note.lines.enumerated() {
             // A settings screen has the label on the line above.
-            let hasLabel = number > 0 && note.lines[number - 1].inImage == line.inImage && note.lines[number - 1].isLabel
+            let hasLabel = number > 0 && note.lines[number - 1].image == line.image && note.lines[number - 1].isLabel
             for clause in line.clauses {
-                let inClause = asked.terms.map { strength($0, in: split(clause), known) }
+                let inClause = tables.indices.map { meets($0, clause.words) }
                 var score = 0.0, isNear = true, isSaid = false
                 for i in asked.terms.indices {
                     let above = hasLabel ? inLines[number - 1][i] : 0
@@ -50,15 +133,18 @@ func pull(_ query: String, from pages: [Page], limit: Int = 3) -> [Fact] {
                     if max(inClause[i], above, inLines[number][i], heading[i]) < 0.6 { isNear = false }
                     if max(inClause[i], above, inLines[number][i]) >= 0.6 { isSaid = true }
                 }
-                guard let value = answer(in: clause, of: line.text, asked, inClause, hasLabel: hasLabel && inLines[number - 1].contains { $0 > 0 }, known)
-                else { continue }
+                guard let value = answer(in: clause, of: line.text, asked, hasLabel: hasLabel && inLines[number - 1].contains { $0 > 0 }, isAsked: isAsked) else { continue }
+                // In "sertraline 50mg, refill thru March, rx 8802146" the first number is not what "sertraline refill" asks for.
+                let subject = asked.terms.indices.last { !Asked.generic.contains(asked.terms[$0]) && inLines[number][$0] >= 0.6 }
+                // A password has its own label beside the one for the network.
+                let isOwn = asked.shape?.isDistinct == true || (value.isNext && !secretWords.isDisjoint(with: asked.terms)) || subject.map { max(inClause[$0], hasLabel ? inLines[number - 1][$0] : 0) >= 0.6 } ?? true
                 // "Passport number" must not be answered with another number in a note about a passport.
                 let fits = asked.shape == nil || value.fits
                 // "Office door code" must not be answered with the extension of whoever fixes the door.
-                let hasCode = !asked.terms.contains("code") || max(strength("code", in: line.words, known), hasLabel ? strength("code", in: note.lines[number - 1].words, known) : 0) > 0
-                let isAnswer = isNear && fits && hasCode && (isSaid || asked.shape?.isDistinct == true)
+                let hasCode = !asked.terms.contains("code") || (line.words + (hasLabel ? note.lines[number - 1].words : [])).contains { codes[$0] > 0 }
+                let isAnswer = isNear && fits && hasCode && isOwn && !value.isUnsure && (isSaid || asked.shape?.isDistinct == true)
                 score = score / whole + (fits ? 0.25 : 0) + (value.isNext ? 0.1 : 0) + (value.isExact ? 0.1 : 0)
-                found.append((Fact(value: value.text, line: line.text, note: index, inImage: line.inImage, isAnswer: isAnswer), score))
+                found.append((Fact(value: value.text, line: line.text, note: index, image: line.image, isAnswer: isAnswer), score))
             }
         }
     }
@@ -72,44 +158,54 @@ func pull(_ query: String, from pages: [Page], limit: Int = 3) -> [Fact] {
 // MARK: Reading notes
 
 private struct Parts {
+    struct Clause { let text: String, words: [Int], pieces: [(text: String, words: [Int])] }
     struct Line {
-        let text: String, words: [String], clauses: [String], inImage: Bool
+        let text: String, words: [Int], clauses: [Clause], image: Int?
         var isLabel: Bool { words.count <= 2 && !text.contains(where: \.isNumber) }
     }
-    let heading: [String], lines: [Line], words: [String]
+    let heading: [Int], lines: [Line], words: [Int]
 
-    init(_ page: Page) {
-        let read = { (text: String, inImage: Bool) in
-            text.components(separatedBy: .newlines).filter { !$0.allSatisfy(\.isWhitespace) }
-                .map { Line(text: $0, words: split($0), clauses: FloatingNotesPull.clauses(of: $0), inImage: inImage) }
+    init(_ page: Page, _ vocabulary: inout Vocabulary) {
+        func numbers(_ text: String) -> [Int] { split(text).map { vocabulary.number($0) } }
+        func read(_ text: String, _ image: Int?) -> [Line] {
+            text.components(separatedBy: .newlines).filter { !$0.allSatisfy(\.isWhitespace) }.map { line in
+                let parts = clauses(of: line).map { clause in
+                    let pieces = clause.split(separator: " ").map { (text: String($0), words: numbers(String($0))) }
+                    return Clause(text: clause, words: pieces.flatMap(\.words), pieces: pieces)
+                }
+                return Line(text: line, words: parts.flatMap(\.words), clauses: parts, image: image)
+            }
         }
-        let text = read(page.text, false), image = read(page.image, true)
-        lines = text + image
+        let text = read(page.text, nil), images = page.images.enumerated().flatMap { read($1, $0) }, title = numbers(page.title)
+        lines = text + images
         // A note without a title says what it is about at the start.
-        heading = split(page.title) + (page.title.isEmpty ? Array((text.first ?? image.first)?.words.prefix(5) ?? []) : []) + (image.first?.words ?? [])
-        words = split(page.title) + lines.flatMap(\.words)
+        heading = title + (title.isEmpty ? Array((text.first ?? images.first)?.words.prefix(5) ?? []) : []) + (images.first?.words ?? [])
+        words = Array(Set(title + lines.flatMap(\.words)))
     }
 }
 
-private enum FloatingNotesPull {
-    /// The parts of a line that each say one thing. An address keeps its comma, and "No. 5" its full stop.
-    static func clauses(of line: String) -> [String] {
-        var line = line.replacingOccurrences(of: #"\b(no|dr|mr|mrs|ms|st|ext|prof|approx)\.\s"#, with: "$1.\u{1}", options: [.regularExpression, .caseInsensitive])
-        if let address = Shape.address.first(in: line) {
-            line = line.replacingOccurrences(of: address, with: address.replacingOccurrences(of: ", ", with: ",\u{1}"))
-        }
-        return line.replacingOccurrences(of: #",\s|;\s|\s/\s|[.!?]+\s|\s-\s|\s\("#, with: "\n", options: .regularExpression)
-            .components(separatedBy: "\n").map { $0.replacingOccurrences(of: "\u{1}", with: " ") }.filter { !$0.isEmpty }
+/// The parts of a line that each say one thing. An address keeps its comma, and "No. 5" its full stop.
+private func clauses(of line: String) -> [String] {
+    var line = line
+    if line.contains(". ") { line = line.replacingOccurrences(of: #"\b(no|dr|mr|mrs|ms|st|ext|prof|approx)\.\s"#, with: "$1.\u{1}", options: [.regularExpression, .caseInsensitive]) }
+    if line.contains(", "), line.contains(where: \.isNumber), let address = Shape.address.first(in: line) {
+        line = line.replacingOccurrences(of: address, with: address.replacingOccurrences(of: ", ", with: ",\u{1}"))
     }
+    return line.replacingOccurrences(of: #",\s|;\s|\s/\s|[.!?]+\s|\s-\s|\s\("#, with: "\n", options: .regularExpression)
+        .components(separatedBy: "\n").map { $0.replacingOccurrences(of: "\u{1}", with: " ") }.filter { !$0.isEmpty }
 }
 
 private func split(_ text: String) -> [String] {
-    text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        .replacingOccurrences(of: "['\u{2019}]s\\b|['\u{2019}]", with: "", options: .regularExpression)
-        .replacingOccurrences(of: "wi-fi", with: "wifi")
-        // 50mg is also mg.
-        .replacingOccurrences(of: #"\b(\d+)(mg|psi|cm|kg|ml|lbs)\b"#, with: "$1 $2", options: .regularExpression)
-        .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+    var text = text.utf8.allSatisfy { $0 < 128 } ? text.lowercased() : text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    if text.contains("'") || text.contains("\u{2019}") {
+        text = text.replacingOccurrences(of: "['\u{2019}]s\\b|['\u{2019}]", with: "", options: .regularExpression)
+    }
+    if text.contains("wi-fi") { text = text.replacingOccurrences(of: "wi-fi", with: "wifi") }
+    // 50mg is also mg.
+    if text.contains(where: \.isNumber) {
+        text = text.replacingOccurrences(of: #"\b(\d+)(mg|psi|cm|kg|ml|lbs)\b"#, with: "$1 $2", options: .regularExpression)
+    }
+    return text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
 }
 
 // MARK: Reading the question
@@ -144,10 +240,10 @@ private struct Asked {
     private static let shapes: [String: Shape] = {
         let groups: [(Shape, String)] = [
             (.email, "email mail"), (.phone, "phone telephone mobile cell"), (.address, "address adress where"),
-            (.date, "when date day birthday bday deadline due appt appointment expires expiry"), (.time, "time"), (.link, "url link website"),
+            (.date, "when date day exam midterm birthday bday deadline due appt appointment expires expiry"), (.time, "time"), (.link, "url link website"),
             (.temperature, "temperature temp"), (.name, "who"), (.ip, "ip"),
             (.money, "cost price quote rent fee budget balance deposit total refund salary"),
-            (.code, "number code id no ref reference pin combo combination password pasword passwrd pw passcode wifi wlan confirmation booking serial policy vin ein "
+            (.code, "number extension code id no ref reference pin combo combination password pasword passwrd pw passcode wifi wlan confirmation booking serial policy vin ein "
                 + "plate tracking order membership member routing ticket microchip chip alarm account acct locker licence license"),
         ]
         return Dictionary(uniqueKeysWithValues: groups.flatMap { shape, words in words.split(separator: " ").map { (String($0), shape) } })
@@ -203,7 +299,7 @@ private enum Shape: CaseIterable {
 // MARK: Matching words
 
 /// Words that name the same thing in notes and questions.
-private let alike: [Set<String>] = [
+private let alike: [String: Set<Int>] = [
     "password pasword pw pass passcode passphrase", "wifi wlan network ssid wireless router", "code combo combination pin",
     "confirmation conf booking booked reservation reference ref", "flight fly boarding airline", "plate license licence registration",
     "ein tax taxes", "id member membership", "doctor dr", "deadline due", "due expires expiry", "color colour paint",
@@ -211,24 +307,23 @@ private let alike: [Set<String>] = [
     "birthday bday born", "appointment appt booked visit", "interest rate apy", "server box", "production prod", "mum mom mums moms mother",
     "dose dosage mg", "pressure psi", "temperature temp oven", "account acct", "launch release ship", "arrive arrives arrival delivery lands",
     "leave leaves departs departure depart", "job work office", "holiday vacation trip", "mobile cell phone", "school class", "owe owes",
-    "allergy allergies allergic", "picture photo", "buy bought", "size fits", "room rm", "floor fl", "spot space", "level lvl", "approx about",
-].map { Set($0.split(separator: " ").map(String.init)) }
-
-private func strength(_ term: String, in words: [String], _ known: Set<String>) -> Double {
-    words.reduce(0) { max($0, strength(term, word: $1, known)) }
+    "allergy allergies allergic", "picture photo", "buy bought", "size fits", "room rm", "floor fl", "spot space", "level lvl", "approx about", "extension ext", "reservation res",
+].enumerated().reduce(into: [:]) { groups, next in
+    for word in next.element.split(separator: " ") { groups[String(word), default: []].insert(next.offset) }
 }
 
 /// How well a word meets a term: 1 for the word itself, less for another form, a synonym, a part or a typo.
-private func strength(_ term: String, word: String, _ known: Set<String>) -> Double {
+private func strength(_ term: String, word: String, isKnown: Bool) -> Double {
     if term == word { return 1 }
     if stem(term) == stem(word) { return 0.95 }
-    if alike.contains(where: { $0.contains(term) && $0.contains(word) }) { return 0.85 }
+    if let groups = alike[term], let others = alike[word], !groups.isDisjoint(with: others) { return 0.85 }
     let shared = zip(term, word).prefix { $0 == $1 }.count
     if shared >= 5, Double(shared) >= 0.7 * Double(max(term.count, word.count)) { return 0.8 }
     if term.count >= 3, word.hasPrefix(term) { return 0.7 }
     if term.count >= 4, word.hasSuffix(term) { return 0.65 }
+    if word.count >= 5, term.hasSuffix(word) { return 0.65 }
     // A typo, unless the word as typed is in the notes.
-    if term.count >= 5, !known.contains(term), term.first == word.first, isOneEdit(term, word) { return 0.65 }
+    if term.count >= 5, !isKnown, term.first == word.first, isOneEdit(term, word) { return 0.65 }
     return 0
 }
 
@@ -256,6 +351,8 @@ private struct Value {
     var isNext = false
     /// It has a currency sign, or the like.
     var isExact = false
+    /// It may well be the wrong part of the line.
+    var isUnsure = false
 }
 
 private let trimmed = CharacterSet(charactersIn: " :,;.()=")
@@ -263,10 +360,9 @@ private let units: Set = ["psi", "cm", "mm", "m", "km", "kg", "g", "mg", "ml", "
                           "minutes", "lbs", "oz", "apy", "gb", "tb"]
 private let secretWords: Set = ["password", "pasword", "pw", "pass", "passcode", "passphrase", "wifi", "wlan"]
 
-private func answer(in clause: String, of line: String, _ asked: Asked, _ inClause: [Double], hasLabel: Bool, _ known: Set<String>) -> Value? {
-    let words = clause.split(separator: " ").map(String.init)
-    let isAsked = { (word: String) in asked.terms.contains { strength($0, in: split(word), known) > 0 } }
-    let last = words.lastIndex(where: isAsked)
+private func answer(in part: Parts.Clause, of line: String, _ asked: Asked, hasLabel: Bool, isAsked: ([Int]) -> Bool) -> Value? {
+    let clause = part.text, words = part.pieces.map(\.text)
+    let last = part.pieces.lastIndex { isAsked($0.words) }
     if !secretWords.isDisjoint(with: asked.terms) {
         return secret(words, clause, line, hasLabel: hasLabel)
     }
@@ -277,7 +373,6 @@ private func answer(in clause: String, of line: String, _ asked: Asked, _ inClau
         let start = last.map { (words[...$0].joined(separator: " ") as NSString).length } ?? 0
         let hit = hits.first { $0.range.location >= start } ?? hits.last!
         let value = hit.value.trimmingCharacters(in: trimmed)
-        guard !(shape == .name && isAsked(value)) else { return fallback(clause) }
         return Value(text: value, fits: true, isNext: last != nil && hit.range.location >= start,
                      isExact: shape == .money && value.contains { "$€£.,".contains($0) })
     }
@@ -293,13 +388,19 @@ private func answer(in clause: String, of line: String, _ asked: Asked, _ inClau
         let rest = words[(last + 1)...].drop { split($0).allSatisfy { labels.contains($0) } }
         if let first = rest.firstIndex(where: isCode), asked.shape == .code || first - rest.startIndex <= 3 {
             let value = run(from: first, in: words, after: asked.shape == .code ? last : rest.startIndex - 1, whole: asked.shape == nil)
-            return Value(text: value, fits: true, isNext: first == rest.startIndex)
+            // "Midterm 2 moved to Nov 19" does not say that the midterm is 2.
+            let next = (first + 1..<words.count).first { !isCode(words[$0]) && !units.contains(words[$0].lowercased().trimmingCharacters(in: trimmed)) }
+            return Value(text: value, fits: true, isNext: first == rest.startIndex,
+                         isUnsure: asked.shape == nil && next.map { words[$0].first?.isLowercase == true } ?? false)
         }
         if asked.shape == .code, let first = words[..<last].lastIndex(where: isCode) {
             return Value(text: run(from: first, in: words, after: -1, whole: false), fits: true)
         }
         if asked.shape == nil, !rest.isEmpty, rest.count <= 6 {
-            return Value(text: rest.joined(separator: " ").trimmingCharacters(in: trimmed), fits: true, isNext: true)
+            // "Teacher: Ms Abernathy" says what it is. "Ask Omar about the lease" only goes on.
+            let isLabel = words[last].hasSuffix(":") || words[last].hasSuffix("=") || ["is", "=", ":"].contains(words[last + 1].lowercased())
+            return Value(text: rest.joined(separator: " ").trimmingCharacters(in: trimmed), fits: true, isNext: true,
+                         isUnsure: !isLabel || line.contains(where: \.isNumber))
         }
         // "50mg sertraline" has its value in front.
         if asked.shape == nil, let first = words[..<last].lastIndex(where: isCode) {

@@ -16,6 +16,7 @@ final class App: NSObject, NSApplicationDelegate {
     var panels = [Panel]()
     weak var lastFocused: Panel?
     let list = NotesList()
+    private let reader = Reader()
     let toast = Toast()
     let cheatSheet = CheatSheet()
     let picker = ReminderPicker()
@@ -358,13 +359,14 @@ final class App: NSObject, NSApplicationDelegate {
         let top = origin == nil ? around.maxY - around.height / 5 : around.maxY - min(76, around.height + 8)
         tint(list, background)
         list.choose = { [weak self] in
-            guard let self, let note = trash ? self.undelete($0) : $0 else { return }
-            let words = self.list.words, image = picture(of: words, in: note, self.list.read)?.id
-            self.bringUp(note, at: image == nil ? place(of: words, in: note.text) : nil)
+            guard let self, let note = trash ? self.undelete($0.note) : $0.note else { return }
+            let words = self.list.words, fact = $0.fact
+            let image = fact.map { $0.image.map { note.images[$0].id } } ?? picture(of: words, in: note, self.list.read)?.id
+            self.bringUp(note, at: image != nil ? nil : fact.map { place(of: $0, words, in: note.text) } ?? place(of: words, in: note.text))
             if let image { self.panels.first { $0.note.id == note.id }?.jump(toImage: image) }
         }
         list.search = { [weak self] query, notes in
-            self.map { FloatingNotes.search(query, in: notes, $0.store) } ?? Found(notes: [])
+            self.map { FloatingNotes.rows(query, in: notes, $0.store, $0.reader) } ?? ([], [])
         }
         list.read = { [weak self] in self?.store.words(inImage: $0) }
         list.erase = { [weak self] in self?.erase($0) }
@@ -374,6 +376,9 @@ final class App: NSObject, NSApplicationDelegate {
         }
         list.show(notes, kind, at: layout.fit(CGRect(x: around.midX - size.width / 2, y: top - size.height,
                                                width: size.width, height: size.height)))
+        if !trash {
+            reader.prepare(notes.map { ($0.id, reader.page($0) { store.words(inImage: $0) }) }) { [weak self] in self?.list.searchAgain() }
+        }
     }
 
     /// Opens beside the note in use, on whichever side has room.

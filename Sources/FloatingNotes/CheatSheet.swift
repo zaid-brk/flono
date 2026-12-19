@@ -43,7 +43,8 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
         ]),
         ("All Notes", [
             ("\u{2318}K", "Open the list"),
-            ("Type any words", "Search titles and text"),
+            ("Type any words", "Search, or ask for a fact"),
+            ("\u{2318}C on an answer", "Copy it"),
             ("\u{2191} \u{2193} and Return", "Pick a note"),
             ("#school", "Only notes with that tag"),
             ("Click a dot", "Only that bookmark color"),

@@ -227,7 +227,7 @@ final class ImageTextTests: XCTestCase {
         app.list.filter.stringValue = "reykjavik"
         app.list.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         XCTAssertEqual(app.list.shown.map(\.id), [note.id])
-        app.list.choose?(note)
+        app.list.choose?(app.list.rows[0])
         let panel = try XCTUnwrap(app.panels.first { $0.note.id == note.id }), image = try XCTUnwrap(panel.editor.pictures.first)
         XCTAssertTrue(panel.editor.visibleRect.contains(image.frame))
         // The keyboard stays in the text, or Delete would remove the image.

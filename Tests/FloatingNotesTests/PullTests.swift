@@ -3,13 +3,14 @@ import XCTest
 
 /// Scores on made-up notes. These questions were used for tuning, so they only guard against getting worse.
 final class PullTests: XCTestCase {
-    private let pages = sampleNotes.map { Page(title: $0.title, text: $0.text, image: $0.image) }
+    private let pages = sampleNotes.map { (id: UUID(), page: Page(title: $0.title, text: $0.text, images: [$0.image])) }
+    private let reader = Reader()
 
     func testFindsFactsAndMakesNothingUp() {
         for (name, set) in [("tuning", tuning), ("held out", heldOut)] {
             var first = 0, shown = 0, madeUp = [String]()
             for (query, want) in set {
-                let found = pull(query, from: pages), wants = want.components(separatedBy: "|")
+                let found = reader.pull(query, from: pages), wants = want.components(separatedBy: "|")
                 if want.isEmpty {
                     if found.first?.isAnswer == true { madeUp.append(query) }
                 } else {
