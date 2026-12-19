@@ -315,7 +315,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         storage.removeAttribute(.item, range: line)
         storage.addAttributes([.foregroundColor: NSColor.labelColor, .paragraphStyle: Self.paragraph(
             indent: mark == nil ? 0 : Self.indent, before: heading ? 6 : 0,
-            after: mark == .open && (start as? String).flatMap(UUID.init).map(reminded.contains) == true ? 18 : 0)], range: line)
+            after: mark?.isBox == true && (start as? String).flatMap(UUID.init).map(reminded.contains) == true ? 18 : 0)], range: line)
         if heading { storage.addAttribute(.heading, value: true, range: line) }
         guard let mark else { return }
         // Small enough that the sign's own font cannot make the line taller. The real one is drawn over it.
@@ -351,10 +351,22 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         return (storage.attribute(.item, at: line.location, effectiveRange: nil) as? String).flatMap(UUID.init)
     }
 
-    /// The unchecked item on the line at this position.
+    /// The item on the line at this position, if it is unchecked or will be again.
     func openItem(at location: Int) -> UUID? {
-        let line = line(at: min(location, storage.length))
-        return mark(in: line) == .open ? item(of: line) : nil
+        let line = line(at: min(location, storage.length)), item = item(of: line)
+        return mark(in: line) == .open || item.map(reminded.contains) == true ? item : nil
+    }
+
+    /// Unchecks items for a new round. Nobody typed this, so it is neither an edit nor something to undo.
+    func open(_ items: [UUID]) {
+        let items = Set(items), selection = selectedRange()
+        for item in format?.items ?? [] where items.contains(item.id) && mark(in: line(at: item.at)) == .done {
+            storage.replaceCharacters(in: NSRange(location: item.at, length: 1), with: String(Mark.open.rawValue))
+        }
+        guard dirty != nil else { return }
+        restyle()
+        setSelectedRange(selection)
+        needsDisplay = true
     }
 
     /// The words of an item.
@@ -394,7 +406,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         guard let layoutManager, let textContainer, storage.length > 0 else { return }
         let glyphs = layoutManager.glyphRange(forBoundingRect: dirtyRect, in: textContainer)
         for line in lines(in: layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)) {
-            if mark(in: line) == .open { drawBell(after: line) }
+            if mark(in: line)?.isBox == true { drawBell(after: line) }
             guard let box = place(of: line), box.intersects(dirtyRect) else { continue }
             let done = mark(in: line) == .done
             if mark(in: line) == .bullet {

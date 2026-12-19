@@ -463,14 +463,17 @@ final class App: NSObject, NSApplicationDelegate {
     /// alerts stay as they are.
     private func matchReminders() {
         guard let store else { return }
+        panels.forEach { $0.settleReminders() }
+        let open = Set(panels.map(\.note.id))
         DispatchQueue.global(qos: .utility).async {
+            try? store.settle(except: open)
             guard let due = try? store.due() else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.store === store else { return }
-                self.alerts?.match(due)
+                self.alerts?.match(due.flatMap(\.rounds))
                 self.panels.forEach { $0.showReminders() }
                 self.nextDue?.invalidate()
-                guard let next = due.map(\.date).filter({ $0 > .now }).min() else { return }
+                guard let next = due.flatMap(\.rounds).map(\.date).filter({ $0 > .now }).min() else { return }
                 // An open note says Overdue as soon as it is.
                 let timer = Timer(fire: next.addingTimeInterval(0.5), interval: 0, repeats: false) { [weak self] _ in
                     MainActor.assumeIsolated { self?.matchReminders() }
@@ -486,12 +489,18 @@ final class App: NSObject, NSApplicationDelegate {
         let words = item.flatMap { panel.editor.words(of: $0) }
             .map { (panel.editor.string as NSString).substring(with: $0) } ?? ""
         tint(picker, note.tint ?? background)
-        picker.choose = { [weak panel] date in
-            panel?.setReminder(date, for: item)
+        picker.choose = { [weak panel] reminder in
+            panel?.setReminder(reminder, for: item)
             panel?.makeKeyAndOrderFront(nil)
         }
+        picker.finishRound = { [weak panel] in
+            panel?.finishRound()
+            panel?.makeKeyAndOrderFront(nil)
+        }
+        picker.fit = { [weak self] in self?.placement.fit($0) ?? $0 }
         picker.cancel = { [weak panel] in panel?.makeKeyAndOrderFront(nil) }
-        picker.show(words.isEmpty ? note.heading : words, note.due.first { $0.item == item }?.date,
+        picker.show(words.isEmpty ? note.heading : words, note.due.contains { $0.item == item } ? note.reminders?.first { $0.item == item } : nil,
+                    items: item == nil && note.format?.items.isEmpty == false,
                     at: placement.fit(CGRect(x: over.midX - size.width / 2, y: over.maxY - 44 - size.height,
                                              width: size.width, height: size.height)))
     }
@@ -623,7 +632,7 @@ final class App: NSObject, NSApplicationDelegate {
         guard let alerts, let store, let due = try? store.due() else { return .terminateNow }
         // A reminder set just now must reach macOS first. An unanswered permission question must not block quitting.
         // Both ways out need the main queue, so never call terminate from a block on it.
-        alerts.match(due)
+        alerts.match(due.flatMap(\.rounds))
         var waiting = true
         let quit = { if waiting { waiting = false; sender.reply(toApplicationShouldTerminate: true) } }
         Task { await alerts.settle(); quit() }

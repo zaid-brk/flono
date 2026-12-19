@@ -301,7 +301,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     /// On a checklist item the menu offers a reminder for that item, and elsewhere one for the note.
     private func reminderItem(_ target: UUID?) -> NSMenuItem {
         let due = current.due.first { $0.item == target }
-        let label = due.map { "Reminder: " + $0.date.menuLabel } ?? (target == nil ? "Remind Me" : "Remind Me About This Item")
+        let label = due.map { "Reminder: " + $0.date.menuLabel + ($0.repeats.map { ", " + $0.label } ?? "") } ?? (target == nil ? "Remind Me" : "Remind Me About This Item")
         // A blank note is not kept, so there is nothing to come back to.
         let item = NSMenuItem(title: label + "\u{2026}", action: current.isBlank ? nil : #selector(remindMe), keyEquivalent: "r")
         item.keyEquivalentModifierMask = [.command, .shift]
@@ -314,12 +314,36 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     @objc private func bellPressed() { askForReminder?(note.due.first?.item) }
 
     /// Sets, moves or clears the reminder of the note or of one item. As with a pin, a draft is saved too.
-    func setReminder(_ date: Date?, for item: UUID?) {
+    func setReminder(_ reminder: Reminder?, for item: UUID?) {
+        var reminder = reminder
+        reminder?.item = item
+        if let item, reminder != nil, current.isDone(item) {
+            // A checked item opens again at the first round. Without rounds it has to be open to count.
+            if let round = reminder?.repeats?.round { reminder?.repeats?.next = round } else { editor.open([item]) }
+        }
         file { note in
-            let rest = (note.reminders ?? []).filter { $0.item != item } + (date.map { [Reminder(item: item, due: $0)] } ?? [])
+            let rest = (note.reminders ?? []).filter { $0.item != item } + (reminder.map { [$0] } ?? [])
             note.reminders = rest.isEmpty ? nil : rest
         }
         showReminders()
+    }
+
+    /// Ends the current round of the note's own reminder.
+    func finishRound() {
+        file { note in
+            guard let at = note.reminders?.firstIndex(where: { $0.item == nil }) else { return }
+            note.reminders?[at].repeats?.finish()
+        }
+        showReminders()
+    }
+
+    /// Opens the boxes of a round that has come, and writes that down.
+    func settleReminders() {
+        var settled = current
+        settled.settle()
+        guard settled.text != editor.string || settled.reminders != note.reminders else { return }
+        snapshot()
+        store.enqueue(note) { [weak self] error in self?.report?(error) }
     }
 
     /// Bells on the items, and the next reminder at the top of the note.
@@ -327,7 +351,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         let due = note.due, next = due.first
         editor.reminded = Set(due.compactMap(\.item))
         let late = next.map { $0.date <= .now } ?? false
-        bell.title = next.map { (late ? " Overdue, " : " ") + $0.date.menuLabel } ?? ""
+        bell.title = next.map { (late ? " Overdue, " : " ") + $0.date.menuLabel + ($0.repeats.map { ", " + $0.label } ?? "") } ?? ""
         bell.contentTintColor = late ? .labelColor : .secondaryLabelColor
         bell.toolTip = next?.words
         bell.setAccessibilityLabel(next.map { "Reminder, \($0.words)," + bell.title })
@@ -646,6 +670,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     private func snapshot() {
         pending?.invalidate()
         note = current
+        note.settle()
+        if note.text != editor.string { editor.open(note.format?.items.map(\.id).filter { !note.isDone($0) } ?? []) }
     }
 
     func flush(save: Bool = false, discard: Bool = false) -> Bool {
