@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-swift build
+swift build -c release
 name="Flono"
 identifier=com.zaidbrk.FloatingNotes
 if [ "${1:-}" = "--preview" ]; then
@@ -19,7 +19,7 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$icons" -o "$resources/Flono.icns"
 cp Assets/FlonoTemplate.svg "$resources/"
-cp "$(swift build --show-bin-path)/Flono" "$app/Contents/MacOS/Flono.new"
+cp "$(swift build -c release --show-bin-path)/Flono" "$app/Contents/MacOS/Flono.new"
 mv "$app/Contents/MacOS/Flono.new" "$app/Contents/MacOS/Flono"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

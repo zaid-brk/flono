@@ -88,7 +88,6 @@ final class App: NSObject, NSApplicationDelegate {
                 root = FileManager.default.temporaryDirectory.appending(path: name)
                 defaults = UserDefaults(suiteName: name)!
             }
-            #if DEBUG
             if CommandLine.arguments.contains("--smoke-test") {
                 let id = UUID().uuidString
                 root = FileManager.default.temporaryDirectory.appending(path: id)
@@ -96,7 +95,6 @@ final class App: NSObject, NSApplicationDelegate {
                 smokeDirectory = root
                 DispatchQueue.main.async { self.checkMenu() }
             }
-            #endif
             guard try claim(root) else { return NSApp.terminate(nil) }
             // A test copy with the real app's identity would cancel the real reminders.
             if !CommandLine.arguments.contains("--smoke-test"),

@@ -162,6 +162,8 @@ final class Store {
     /// The index is written together with each note, so a damaged one would keep notes from being saved.
     /// It only repeats what the notes hold: drop it, try again, and let the next launch build a new one.
     private func saving(_ work: () throws -> Void) throws {
+        // Every change to the index comes through here.
+        inside = [:]
         do { try work() } catch let error as StorageError where hasIndex
             // Damage shows up under many codes. These say the disk or another process is at fault, not the index.
             && ![SQLITE_BUSY, SQLITE_LOCKED, SQLITE_FULL, SQLITE_IOERR, SQLITE_READONLY, SQLITE_NOMEM,
@@ -178,11 +180,13 @@ final class Store {
     }
 
     private func indexQuery(_ sql: String, _ text: String, row: @escaping (String) -> Void) throws {
-        try queue.sync {
-            guard hasIndex else { throw StorageError(message: "There is no search index.") }
-            try execute(sql, text: text) { stmt in
-                if let word = sqlite3_column_text(stmt, 0) { row(String(cString: word)) }
-            }
+        try queue.sync { try readIndex(sql, text, row: row) }
+    }
+
+    private func readIndex(_ sql: String, _ text: String, row: @escaping (String) -> Void) throws {
+        guard hasIndex else { throw StorageError(message: "There is no search index.") }
+        try execute(sql, text: text) { stmt in
+            if let word = sqlite3_column_text(stmt, 0) { row(String(cString: word)) }
         }
     }
 
@@ -273,12 +277,20 @@ final class Store {
         word.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 
+    /// What the last searches found inside words. Typing goes on with the last word, and the others stay the same.
+    private var inside = [String: [String]]()
+
     /// Words in the notes with this inside them, the most common first.
     func terms(containing word: String) throws -> [String] {
-        var found = [String]()
-        try indexQuery("SELECT term FROM terms WHERE instr(term, ?) > 0 ORDER BY doc DESC LIMIT 100",
-                       Self.folded(word)) { found.append($0) }
-        return found
+        let word = Self.folded(word)
+        return try queue.sync {
+            if let known = inside[word] { return known }
+            var found = [String]()
+            try readIndex("SELECT term FROM terms WHERE instr(term, ?) > 0 ORDER BY doc DESC LIMIT 100", word) { found.append($0) }
+            if inside.count >= 50 { inside = [:] }
+            inside[word] = found
+            return found
+        }
     }
 
     /// Words in the notes that this one may be a typo of. The first letter has to be right.

@@ -61,6 +61,16 @@ final class AnswerTests: XCTestCase {
         XCTAssertEqual(try ask("garage code").map(\.answer), ["9914"])
     }
 
+    func testWordsRememberedFromTheLastSearchFollowTheNotes() throws {
+        try add("Car", "sunroof leaks")
+        XCTAssertEqual(try store.terms(containing: "roof"), ["sunroof"])
+        var house = try add("House", "waterproof paint")
+        XCTAssertEqual(Set(try store.terms(containing: "roof")), ["sunroof", "waterproof"])
+        house.text = "nothing here"
+        try store.flush(house)
+        XCTAssertEqual(try store.terms(containing: "roof"), ["sunroof"])
+    }
+
     func testAChangedFactGoesBeforeTheOldOne() throws {
         try add("Gym", "locker combo 14-32-6\nclass is tues 6:15am")
         XCTAssertEqual(try ask("gym locker combo").first?.answer, "14-32-6")
