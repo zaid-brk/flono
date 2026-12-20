@@ -26,7 +26,13 @@ In another app, press Control + Shift + C or choose Quick Capture from Flono's m
 
 Text needs Accessibility. Area needs Screen & System Audio Recording permission, even though Flono takes just one still image and no audio. macOS may require reopening Flono after approving access. A screenshot can include anything visible in the rectangle. Keep sensitive content out of it. With Accessibility already enabled, Flono also checks the focused page or document for a link. Some apps only provide a window name. A local document must still be at its saved path.
 
-Press Option + Command + K and ask for a fact like `flight confirmation`. Flono reads screenshots locally and refreshes the results when the words arrive. Return copies the answer. Command + Return opens the note. Only an explicit copy changes the clipboard.
+Press Option + Command + K and ask for a fact like `flight confirmation`. Flono reads screenshots locally and refreshes the results when the words arrive. Return copies the answer by default. Command + Return opens the note or a highlighted screenshot preview.
+
+## Pull settings
+
+- Turn on Direct Paste in Pull from the menu bar to insert the selected answer with Return. It needs Accessibility. If the original field is unavailable, use Command-C. Chrome uses a temporary clipboard value and restores the previous contents unless you copied something else. Escape cancels.
+- Choose a screenshots folder in Pull or skip setup. The Screenshots menu shows progress and lets you pause, rescan or disconnect. Flono checks PNG, JPEG and HEIC images directly in the chosen folder every ten seconds. It stores filenames, dates, recognized text and text positions locally in ScreenshotIndex.json, outside note backups. Disconnect removes this index and related phrases, leaving the images alone.
+- Select a result and choose Remember this answer. Enter the phrase you want to use. Choose Edit remembered phrase to rename it or forget it. To replace it, remember another result under that phrase and confirm. Add an answer creates an editable note. PullAnswers.json stores phrases and source references alongside the library. These files are local and unencrypted.
 
 ## Development status
 

@@ -52,8 +52,12 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
         ]),
         ("Pull", [
             ("pull", "Ask your notes from any app"),
-            ("Return", "Copy the answer"),
-            ("\u{2318}Return", "Open the note it is from"),
+            ("Return", "Copy or use Direct Paste"),
+            ("⌘C", "Copy the selected answer"),
+            ("Right-click", "Remember an answer or edit its phrase"),
+            ("No match", "Add an answer"),
+            ("Screenshots menu", "Choose or disconnect a folder"),
+            ("\u{2318}Return", "Open the note or preview the screenshot"),
             ("Esc", "Back to where you were"),
         ]),
         ("Quick Capture", [
