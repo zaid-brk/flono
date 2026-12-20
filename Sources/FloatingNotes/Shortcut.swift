@@ -39,11 +39,15 @@ enum Binding: String {
     case pullCommand = "Option + Command + K"
     case pullSpace = "Option + Space"
     case pullShift = "Control + Shift + P"
+    case captureFour = "Control + Shift + 4"
+    case captureC = "Control + Shift + C"
+    case captureFourOption = "Option + Command + 4"
     case off = "Menu only"
 
-    /// What can show and hide the notes, and what can open Pull.
+    /// The choices offered for each global command.
     static let forNotes: [Binding] = [.control, .command, .shift, .off]
     static let forPull: [Binding] = [.pullCommand, .pullSpace, .pullShift, .off]
+    static let forCapture: [Binding] = [.captureC, .captureFour, .captureFourOption, .off]
 
     var keys: (code: Int, modifiers: Int)? {
         switch self {
@@ -52,6 +56,9 @@ enum Binding: String {
         case .pullCommand: (kVK_ANSI_K, optionKey | cmdKey)
         case .pullSpace: (kVK_Space, optionKey)
         case .pullShift: (kVK_ANSI_P, controlKey | shiftKey)
+        case .captureFour: (kVK_ANSI_4, controlKey | shiftKey)
+        case .captureC: (kVK_ANSI_C, controlKey | shiftKey)
+        case .captureFourOption: (kVK_ANSI_4, optionKey | cmdKey)
         case .control, .off: nil
         }
     }

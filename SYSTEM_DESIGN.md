@@ -29,6 +29,7 @@ Treat saving, showing a window and unlocking a note as separate decisions. A hid
 | X or Command-W | Prompt Save, Discard or Cancel for any nonempty draft, including drawings or images alone. Close empty drafts immediately. Flush saved notes automatically. |
 | Open a result | Raise its existing window or open a separate one. Keep the current draft intact. |
 | Click another app | Leave panels visible, without taking keyboard focus back. |
+| Control-Shift-C from another app | Show Text and Area. T saves selected text. Drag to save a rectangle, or press A first to hide the choices. Escape cancels. After saving, show a brief confirmation with Open and leave the original app focused. |
 | Option-Command-K in any app | Open Pull, a search field over the app in front. Return copies the answer and Command-Return opens its note at the line or image. Escape or the same shortcut gives the keyboard back to where it was. |
 | Command-K or top-right list button | Open the notes list and focus search. Escape returns to the editor. Command-F finds within the note. |
 
@@ -61,6 +62,14 @@ Use a local SQLite database in Application Support. Stable IDs let a later sync 
 - Write new assets before committing references. Commit document edits and searchable text together. Autosave drafts privately and saved notes in place. Flush on hide, close and quit. Never dismiss a failed explicit save as successful. Retain unsaved work for retry and keep the last good revision.
 - Autosave after a short delay. Before an edit overwrites a saved note, keep what it held as a version if the last edit was a minute ago or the last version ten minutes ago. Versions go 30 days after they were kept, and with the note when it is erased. Copy the database file once a day while no write can run, which includes images and history. Open and check the copy before it counts as a backup, and only then remove backups older than 30 days. Restoring a backup copies and checks it next to the library, adds typing the library would not take as drafts, backs up the current notes, and then lets the two files trade places in one step. Open notes close only after the restored file has opened, so any failure before that changes nothing. A current file that fails its check is first copied to the Backups folder as it is, and without that copy the restore stops. Damage to the history never stops a note from being saved. Same-disk backups help with accidental edits but cannot cover loss of the Mac.
 - Restore an old version as a new revision. Archive keeps content searchable. Trash excludes notes from search, cancels reminders and allows restore or permanent deletion for 30 days. Purge expired live data, history and unreferenced assets. Explain that older backup copies can survive until rotation.
+
+## Capture with source
+
+The original Service still receives selected text from macOS and opens a new draft. Quick Capture creates an independent saved note without restoring other windows. It uses a registered shortcut and a nonactivating panel per display. The chooser keeps the two actions explicit so an old selection cannot override a request for a screenshot. It never copies from another app or watches the clipboard.
+
+Text asks for Accessibility only on use. It reads the focused selection and checks its ancestors for a secure field and the containing web page. Area requests screen access only after a valid drag. ScreenCaptureKit takes one frame of the rectangle in display-local points at the display's backing scale. The image and note commit together. Vision starts after the commit and refreshes an open search when words arrive.
+
+An optional source in the note document holds the capture time, app name and bundle identifier, title and web or file URL. A screenshot gets a link only when the focused window matches the crop's owner and frame. A region spanning windows can have no single source. Changing apps cancels the chooser. Missing links do not block saving. The source stays outside the note's title, body, OCR and answer inputs. It follows the note through backups and deletion. Source links are opened only by user action. Like the note, their addresses and titles are stored unencrypted.
 
 ## Retrieval and reminders
 

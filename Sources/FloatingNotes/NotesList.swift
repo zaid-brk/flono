@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 
 /// Notes containing every word of the query, in the order given. A word like #school looks at tags instead.
 func matching(_ notes: [Note], _ query: String, _ pictures: (Note) -> String = { _ in "" }) -> [Note] {
@@ -52,6 +53,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     private(set) var words = [String]()
     /// The words in an image.
     var read: (UUID) -> String? = { _ in nil }
+    var preview: (UUID) -> Data? = { _ in nil }
+    private let thumbnails = NSCache<NSUUID, NSImage>()
     /// Deleted notes are not in the index, so that list looks through its own notes.
     var search: ((String, [Note]) -> (rows: [Row], words: [String]))?
     var trash: Bool { kind == .deleted }
@@ -64,6 +67,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
 
     init() {
         super.init(frame: CGRect(origin: .zero, size: Self.fullSize(.saved)))
+        thumbnails.countLimit = 32
         delegate = self
         build()
     }
@@ -283,6 +287,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
            event.charactersIgnoringModifiers == "c",
            // Text selected in the filter comes first.
            filter.currentEditor()?.selectedRange.length ?? 0 == 0, copyAnswer() { return true }
+        if kind == .pull, rows.indices.contains(table.selectedRow),
+           rows[table.selectedRow].note.source?.handleShortcut(event) == true { return true }
         if kind == .pull, event.charactersIgnoringModifiers == "\r",
            event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
             pick(table.selectedRow)
@@ -316,15 +322,57 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
 
     private func describe(_ row: Row) -> String {
         let note = row.note
+        var sourceInfo = [String]()
+        if kind == .pull, let source = note.source {
+            sourceInfo.append(source.detail)
+            if source.link != nil { sourceInfo.append(source.openHint) }
+        }
         // The answer is what was asked for, so it is heard first.
-        return ((row.answer.map { [$0] } ?? []) + [note.heading, note.accent.rawValue] + (note.pinned ? ["Pinned"] : []) + (note.archived ? ["Archived"] : [])
-            + note.tags.map { "tag " + $0 } + [detail(note)]
+        return ((row.answer.map { [$0] } ?? []) + [note.displayHeading, note.accent.rawValue] + (note.pinned ? ["Pinned"] : []) + (note.archived ? ["Archived"] : [])
+            + note.tags.map { "tag " + $0 } + [detail(note)] + sourceInfo
             + (row.answer != nil && kind != .pull ? ["Command C copies it"] : words.isEmpty ? []
                 : [row.fact.map { excerpt(of: $0, isClosest: row.isClosest).line } ?? excerpt(of: note, words, read)].compactMap { $0 })
             + (kind != .pull ? [] : [row.answer == nil ? "Command Return opens it" : "Return copies it, Command Return opens it"])).joined(separator: ", ")
     }
 
-    private func height(_ row: Row) -> CGFloat { kind == .pull && row.answer != nil ? Self.answerRow : table.rowHeight }
+    private func height(_ row: Row) -> CGFloat {
+        guard kind == .pull else { return table.rowHeight }
+        return (row.answer != nil ? Self.answerRow : table.rowHeight) + (row.note.source == nil ? 0 : 20)
+    }
+
+    private func thumbnail(for row: Row) -> NSImageView? {
+        let note = row.note
+        let id: UUID
+        if let fact = row.fact {
+            guard let index = fact.image, note.images.indices.contains(index) else { return nil }
+            id = note.images[index].id
+        } else {
+            guard let match = picture(of: words, in: note, read) else { return nil }
+            id = match.id
+        }
+        let view = NSImageView()
+        view.imageScaling = .scaleProportionallyUpOrDown
+        if let cached = thumbnails.object(forKey: id as NSUUID) {
+            view.image = cached
+        } else {
+            guard let data = preview(id) else { return nil }
+            // Each result owns its view. A late decode cannot overwrite a different match.
+            DispatchQueue.global(qos: .userInitiated).async { [weak view, weak self] in
+                let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                kCGImageSourceThumbnailMaxPixelSize: 160,
+                                                kCGImageSourceShouldCacheImmediately: true]
+                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                      let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return }
+                DispatchQueue.main.async { [weak view, weak self] in
+                    guard let view else { return }
+                    let image = NSImage(cgImage: thumbnail, size: .zero)
+                    self?.thumbnails.setObject(image, forKey: id as NSUUID)
+                    view.image = image
+                }
+            }
+        }
+        return view
+    }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
@@ -336,8 +384,20 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         let note = rows[row].note, isClosest = rows[row].isClosest, fact = rows[row].fact.map { excerpt(of: $0, isClosest: isClosest) }
         let line = fact?.line ?? (self.words.isEmpty ? nil : excerpt(of: note, self.words, read)), tall = height(rows[row])
         let cell = NSTableCellView(frame: CGRect(x: 0, y: 0, width: frame.width, height: tall))
+        let source = kind == .pull ? note.source : nil
+        var start: CGFloat = 36
+        if source != nil, let image = thumbnail(for: rows[row]) {
+            image.frame = CGRect(x: start, y: 8, width: 64, height: tall - 16)
+            image.setAccessibilityElement(false)
+            cell.addSubview(image)
+            start = image.frame.maxX + 10
+        }
+        if let field = source?.line(compact: true) {
+            field.frame = CGRect(x: start, y: 24, width: min(field.intrinsicContentSize.width + 4, cell.bounds.width - start - 18), height: 20)
+            cell.addSubview(field)
+        }
         // The title and what sits beside it move up to make room for the line below.
-        let middle = line == nil && kind != .pull ? tall / 2 : Self.tallRow - 16
+        let middle = line == nil && kind != .pull ? tall / 2 : Self.tallRow - 16 + (source == nil ? 0 : 20)
         let mark = NSImageView(image: note.accent.bookmark)
         mark.frame = CGRect(x: 18, y: middle - 8, width: 8, height: 16)
         let date = NSTextField(labelWithString: detail(note))
@@ -354,7 +414,9 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
             left = icon.frame.minX
             parts.append(icon)
         }
-        let words = NSMutableAttributedString(string: note.heading, attributes: [
+        let screenshot = source != nil && !note.images.isEmpty && note.title.isEmpty && note.text.isEmpty
+        let heading = screenshot ? (source?.app.map { "Screenshot from " + $0 } ?? "Screenshot") : note.displayHeading
+        let words = NSMutableAttributedString(string: heading, attributes: [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor])
         words.append(NSAttributedString(string: note.tags.map { "  #" + $0 }.joined(), attributes: [
             .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]))
@@ -365,7 +427,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         let name = NSTextField(labelWithAttributedString: words)
         parts.append(name)
         let height = name.intrinsicContentSize.height
-        name.frame = CGRect(x: 36, y: middle - height / 2, width: left - 12 - 36, height: height)
+        name.frame = CGRect(x: start, y: middle - height / 2, width: left - 12 - start, height: height)
         /// What the selected row can do, at the right end of a line.
         func hint(_ label: String, at middle: CGFloat) -> CGFloat {
             let key = NSTextField(labelWithString: label)
@@ -386,7 +448,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
                 value.font = .systemFont(ofSize: 17, weight: .semibold)
                 value.lineBreakMode = .byTruncatingMiddle
                 let height = value.intrinsicContentSize.height
-                value.frame = CGRect(x: 36, y: tall - 20 - height / 2, width: hint("\u{21A9} Copy", at: tall - 20) - 36, height: height)
+                value.frame = CGRect(x: start, y: tall - 20 - height / 2, width: hint("\u{21A9} Copy", at: tall - 20) - start, height: height)
                 parts.append(value)
             }
         } else if fact?.answer != nil { end = hint("\u{2318}C", at: 16) }
@@ -399,7 +461,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
             }
             let passage = NSTextField(labelWithAttributedString: styled)
             let height = passage.intrinsicContentSize.height
-            passage.frame = CGRect(x: 36, y: 16 - height / 2, width: end - 36, height: height)
+            passage.frame = CGRect(x: start, y: 16 - height / 2, width: end - start, height: height)
             parts.append(passage)
         }
         // The row reads as one phrase.

@@ -56,11 +56,20 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
             ("\u{2318}Return", "Open the note it is from"),
             ("Esc", "Back to where you were"),
         ]),
+        ("Quick Capture", [
+            ("T", "Save selected text"),
+            ("Drag, or A then drag", "Save a screen area"),
+            ("Esc or right-click", "Cancel capture"),
+            ("⌥⌘Return", "Open original source"),
+        ]),
         ("Anywhere", [
             ("", "Show or hide notes"),
+            ("capture", "Open Quick Capture"),
             ("Services, New Flono Note", "Capture selected text"),
             ("\u{2318}/ in a note", "This cheat sheet"),
             ("\u{2318}F while it is open", "Find a shortcut"),
+            ("Esc while searching", "Leave shortcut search"),
+            ("⌘W or ⌘/ in the sheet", "Close cheat sheet"),
         ]),
     ]
 
@@ -75,7 +84,7 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
     private(set) var shown = [String]()
     /// After the search or the sheet is closed, gives the keyboard back.
     var done: (() -> Void)?
-    private var toggleKeys = "", pullKeys = ""
+    private var toggleKeys = "", pullKeys = "", captureKeys = ""
     /// Scrolls when the screen is too short for the whole sheet.
     private let scroll = NSScrollView()
     private let list = Rows()
@@ -130,11 +139,19 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
     /// Spells out the signs, so that typing command or cmd finds them.
     private static func spelled(_ words: String) -> [String] {
         var words = words.lowercased()
-        for (sign, name) in [("\u{2318}", "command cmd"), ("\u{21E7}", "shift"), ("\u{2191}", "up arrow"), ("\u{2193}", "down arrow")] {
+        for (sign, name) in [("⌥", "option alt"), ("⌃", "control ctrl"), ("\u{2318}", "command cmd"), ("\u{21E7}", "shift"), ("\u{2191}", "up arrow"), ("\u{2193}", "down arrow")] {
             words = words.replacingOccurrences(of: sign, with: " \(name) ")
         }
         // A row that says Esc is found by the whole word too.
-        return words.split { !$0.isLetter && !$0.isNumber }.map { $0 == "esc" ? "escape" : String($0) }
+        return words.split { !$0.isLetter && !$0.isNumber }.map {
+            switch $0 {
+            case "esc": "escape"
+            case "ctrl": "control"
+            case "alt": "option"
+            case "cmd": "command"
+            default: String($0)
+            }
+        }
     }
 
     /// Every word typed has to start a word of the row or of its heading. Signs such as # are looked up as typed.
@@ -154,8 +171,9 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
             label.frame = CGRect(x: x, y: y, width: width, height: 18)
             list.addSubview(label)
         }
+        let shortcuts = ["": toggleKeys, "pull": pullKeys, "capture": captureKeys]
         for (name, all) in Self.groups {
-            let rows = all.map { ($0.0.isEmpty ? toggleKeys : $0.0 == "pull" ? pullKeys : $0.0, $0.1) }
+            let rows = all.map { (shortcuts[$0.0] ?? $0.0, $0.1) }
                 .filter { Self.matches(filter.stringValue, "\($0.0) \($0.1) \(name)") }
             guard !rows.isEmpty else { continue }
             place(name, .secondaryLabelColor, .semibold, 20, 300)
@@ -222,8 +240,9 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
         return label
     }
 
-    func show(_ binding: Binding, _ pull: Binding, at frame: CGRect) {
+    func show(_ binding: Binding, _ pull: Binding, _ capture: Binding = .off, at frame: CGRect) {
         toggleKeys = binding == .off ? "Menu bar icon" : binding.rawValue
+        captureKeys = capture == .off ? "Menu bar icon" : capture.rawValue
         pullKeys = pull == .off ? "Menu bar icon" : pull.rawValue
         filter.stringValue = ""
         fill()

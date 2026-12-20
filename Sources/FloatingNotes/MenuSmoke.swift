@@ -12,6 +12,12 @@ extension App {
         menuNeedsUpdate(menu)
         guard let show = menu.item(withTitle: "Show Notes"),
               let quit = menu.item(withTitle: "Quit Flono") else { exit(2) }
+        guard let capture = menu.item(withTitle: "Quick Capture") else { exit(9) }
+        menu.performActionForItem(at: menu.index(of: capture))
+        guard capturing, let window = NSApp.keyWindow, window.title == "Capture" else { exit(10) }
+        chooser.cancel()
+        guard !capturing, !window.isVisible, panels.isEmpty, (try? store.load()) == [] else { exit(11) }
+        print("Quick Capture opened and cancelled without saving")
         menu.performActionForItem(at: menu.index(of: show))
         guard panels.count == 1, let panel = panels.first, panel.isVisible,
               panel.firstResponder === panel.editor, panel.editor.string.isEmpty else { exit(3) }

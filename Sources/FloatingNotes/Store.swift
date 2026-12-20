@@ -29,6 +29,7 @@ struct Note: Codable, Equatable {
     var ink = [Stroke]()
     /// One for the note at most, and one for each checklist item. Most notes have none.
     var reminders: [Reminder]?
+    var source: CaptureSource?
 
     /// Reads typed tags. A comma or # starts another one, and a space inside a tag becomes a hyphen.
     static func tags(in words: String) -> [String] {
@@ -86,6 +87,7 @@ extension Note {
         images = try box.decodeIfPresent([Placed].self, forKey: .images) ?? []
         ink = try box.decodeIfPresent([Stroke].self, forKey: .ink) ?? []
         reminders = try box.decodeIfPresent([Reminder].self, forKey: .reminders)
+        source = try box.decodeIfPresent(CaptureSource.self, forKey: .source)
     }
 }
 
@@ -614,6 +616,20 @@ final class Store {
 
     func flush(_ note: Note) throws { try queue.sync { try saving { try write(note) } } }
     func flush(_ notes: [Note]) throws { try queue.sync { try saving { try transaction { for note in notes { try write(note) } } } } }
+
+    /// A failed capture must leave neither a note nor an unattached screenshot.
+    func saveCapture(_ note: Note, png: Data?) throws {
+        try queue.sync {
+            try saving {
+                try transaction {
+                    if let png, let image = note.images.first {
+                        try execute("INSERT INTO images VALUES (?, ?)", key: image.id, data: png)
+                    }
+                    try write(note)
+                }
+            }
+        }
+    }
 
     /// Images are written before any note refers to them, and never change.
     func saveImage(_ bytes: Data, as id: UUID) throws {
