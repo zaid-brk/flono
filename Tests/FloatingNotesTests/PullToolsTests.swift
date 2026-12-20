@@ -135,7 +135,9 @@ extension PullToolsTests {
             UserDefaults.standard.removePersistentDomain(forName: temp.lastPathComponent)
             try? FileManager.default.removeItem(at: temp)
         }
-        var home = Note(text: "Address: Unit 6C", saved: true, title: "Home")
+        // The saved JSON check below looks for "6C", which can also occur in a random UUID.
+        let homeID = try XCTUnwrap(UUID(uuidString: "A1023500-4210-4030-8100-123456789ABC"))
+        var home = Note(id: homeID, text: "Address: Unit 6C", saved: true, title: "Home")
         let cabin = Note(text: "Cabin address: 433 Main Road", saved: true)
         let office = Note(text: "Work address: 123 Elm Street", saved: true)
         try app.store.flush([home, cabin, office])

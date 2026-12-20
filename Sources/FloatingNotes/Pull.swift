@@ -507,6 +507,20 @@ private func answer(in clause: Parts.Clause, of line: String, _ asked: Asked, ha
     let nothing = Value(range: trim(NSRange(location: 0, length: (clause.text as NSString).length), in: clause.text), isUnsure: true, isWhole: true)
     func span(_ first: Int, _ last: Int) -> NSRange { trim(NSUnionRange(pieces[first].range, pieces[last].range), in: clause.text) }
     if !secretWords.isDisjoint(with: asked.terms) { return secret(clause, line, hasLabel: hasLabel, last: last) ?? nothing }
+    // In "github: github.com/name" the query matches both the label and the URL.
+    // A single URL after a matching label is the value, even when it contains digits.
+    if asked.shape == nil, last != nil, clause.text.contains("."),
+       let separator = clause.text.firstIndex(where: { $0 == ":" || $0 == "=" }) {
+        let label = split(String(clause.text[..<separator]))
+        let tail = clause.text[clause.text.index(after: separator)...]
+        let value = tail.trimmingCharacters(in: .whitespaces)
+        if !value.isEmpty, !value.contains(where: \.isWhitespace), asked.terms.allSatisfy(label.contains),
+           let link = Shape.link.all(in: value).first, link.range.length == value.utf16.count,
+           let match = tail.range(of: value) {
+            let range = NSRange(match, in: clause.text)
+            return Value(range: trim(range, in: clause.text), fits: true, isNext: true, isExact: true)
+        }
+    }
     if let shape = asked.shape, shape != .code {
         let hits = shape.all(in: clause.text)
         guard !hits.isEmpty else { return nothing }

@@ -388,3 +388,13 @@ final class AnswerTests: XCTestCase {
         XCTAssertEqual(shown.last?.note.title, "Flight confirmation tips")
     }
 }
+
+extension AnswerTests {
+    func testLabelRepeatedInProfileURL() throws {
+        try add("Resume info", "portfolio: https://example.com\ngithub: github.com/sample-dev\nLinkedIn: https://linkedin.com/in/sample-dev  ")
+        for (query, expected) in [("github", "github.com/sample-dev"), ("linkedin", "https://linkedin.com/in/sample-dev"),
+                                  ("portfolio", "https://example.com"), ("github link", "github.com/sample-dev")] {
+            XCTAssertEqual(try ask(query).first?.answer, expected, query)
+        }
+    }
+}
