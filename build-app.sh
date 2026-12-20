@@ -52,5 +52,16 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-# A real identity lets macOS keep the Accessibility permission across rebuilds.
-codesign --force --sign "${CODESIGN_IDENTITY:--}" "$app"
+# A changing ad hoc signature invalidates macOS privacy approvals on every update.
+identity="${CODESIGN_IDENTITY:-}"
+if [ -z "$identity" ] && [ "$name" = Flono ]; then
+    identities=$(security find-identity -v -p codesigning | awk '/"Apple Development: / {print $2}')
+    count=$(printf '%s\n' "$identities" | awk 'NF {n++} END {print n+0}')
+    case "$count" in
+        1) identity="$identities" ;;
+        0) echo "No Apple Development identity. Ad hoc builds may need new privacy approvals." >&2 ;;
+        *) echo "Set CODESIGN_IDENTITY to choose an Apple Development identity." >&2; exit 1 ;;
+    esac
+fi
+codesign --force --sign "${identity:--}" "$app"
+codesign --verify --strict "$app"

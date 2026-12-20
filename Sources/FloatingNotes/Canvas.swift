@@ -5,6 +5,7 @@ struct Placed: Codable, Equatable {
     var id: UUID
     /// From the top left of the page, in points.
     var frame: CGRect
+    var source: CaptureSource?
 }
 
 /// A line drawn on a note.
@@ -39,6 +40,7 @@ struct PenColor: RawRepresentable, Equatable {
 /// An image that can be dragged anywhere on the page and resized from its lower right corner.
 final class Picture: NSImageView {
     let id: UUID
+    var source: CaptureSource?
     /// Before and after a move or resize.
     var changed: ((CGRect, CGRect) -> Void)?
     var remove: (() -> Void)?

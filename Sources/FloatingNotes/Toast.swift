@@ -6,6 +6,8 @@ final class Toast: FloatingPanel {
 
     static let seconds = 6.0
     let undoButton = TabButton()
+    let changeButton = TabButton()
+    private var change: (() -> Void)?
     private let label = NSTextField(labelWithString: "")
     private var timer: Timer?
     private var undo: (() -> Void)?
@@ -24,6 +26,9 @@ final class Toast: FloatingPanel {
         undoButton.setFrameOrigin(CGPoint(x: frame.width - 12 - undoButton.frame.width,
                                           y: (frame.height - undoButton.frame.height) / 2))
         surface.addSubview(undoButton)
+        changeButton.style("Change", self, #selector(changePressed))
+        changeButton.isHidden = true
+        surface.addSubview(changeButton)
         // Reaching for the button should not be a race.
         surface.hover = { [weak self] in $0 ? self?.timer?.invalidate() : self?.countDown() }
     }
@@ -32,14 +37,17 @@ final class Toast: FloatingPanel {
         show("Note deleted", at: frame, button: "Undo", action: undo)
     }
 
-    func show(_ message: String, at frame: CGRect, button: String? = nil, action: (() -> Void)? = nil) {
+    func show(_ message: String, at frame: CGRect, button: String? = nil, change: (() -> Void)? = nil, action: (() -> Void)? = nil) {
         undo = action
         label.stringValue = message
         undoButton.isHidden = button == nil
         undoButton.style(button ?? "", self, #selector(undoPressed))
         undoButton.setFrameOrigin(CGPoint(x: frame.width - 12 - undoButton.frame.width, y: (frame.height - 24) / 2))
+        self.change = change
+        changeButton.isHidden = change == nil
+        changeButton.setFrameOrigin(CGPoint(x: undoButton.frame.minX - changeButton.frame.width - 4, y: (frame.height - 24) / 2))
         label.lineBreakMode = .byTruncatingTail
-        label.frame.size.width = (button == nil ? frame.width - 16 : undoButton.frame.minX - 4) - label.frame.minX
+        label.frame.size.width = (button == nil ? frame.width - 16 : (change == nil ? undoButton : changeButton).frame.minX - 4) - label.frame.minX
         setFrame(frame, display: true)
         orderFrontRegardless()
         countDown()
@@ -59,7 +67,14 @@ final class Toast: FloatingPanel {
     func dismiss() {
         timer?.invalidate()
         undo = nil
+        change = nil
         orderOut(nil)
+    }
+
+    @objc func changePressed() {
+        timer?.invalidate()
+        change?()
+        countDown()
     }
 
     @objc func undoPressed() { undo?() }

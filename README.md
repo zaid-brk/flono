@@ -20,6 +20,8 @@ In another app, press Control + Shift + C or choose Quick Capture from Flono's m
 
 - Select text first, then press T or click Text. Flono saves the selection as a new note. If the app doesn't share its selection, use Area or choose New Flono Note from Services to open a draft.
 - Drag a rectangle on one display. Press A or click Area first if the chooser is in the way. Release to save, or press Escape to cancel.
+- Take another screenshot within two minutes to add it below the last one in the same note. Each screenshot restarts the timer. Click Change on the confirmation to move only the latest screenshot to another saved note or New Note. Your choice becomes the next destination. Text captures stay separate.
+- In Command-K, right-click a result and choose Delete Note. Use Undo or Recently Deleted to restore it.
 - Click Open on the brief confirmation to edit the note. Otherwise, keep working. Click the source under the title or in Pull to reopen it. Option + Command + Return does the same when a link is available.
 
 Text needs Accessibility. Area needs Screen & System Audio Recording permission, even though Flono takes just one still image and no audio. macOS may require reopening Flono after approving access. A screenshot can include anything visible in the rectangle. Keep sensitive content out of it. With Accessibility already enabled, Flono also checks the focused page or document for a link. Some apps only provide a window name. A local document must still be at its saved path.

@@ -128,7 +128,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
             // A missing picture keeps its place, so saving the note cannot lose the reference.
             let image = (try? store.image(placed.id)).flatMap { $0.flatMap(NSImage.init(data:)) }
             editor.place(placed.id, image ?? NSImage(systemSymbolName: "photo", accessibilityDescription: nil)!,
-                         placed.frame, quietly: true)
+                         placed.frame, quietly: true, source: placed.source)
             if image == nil { editor.pictures.last?.setAccessibilityLabel("Missing image") }
         }
         editor.ink.strokes = note.ink
@@ -501,6 +501,16 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     private static var pen = (color: Stroke.colors[0], width: Stroke.widths[1])
 
     /// Stores the picture first, so the note never refers to one that was not written.
+    func syncScreenshot(_ updated: Note, id: UUID, image: NSImage) {
+        note = updated
+        if let placed = updated.images.first(where: { $0.id == id }) {
+            editor.place(id, image, placed.frame, quietly: true, source: placed.source)
+        } else {
+            editor.pictures.first { $0.id == id }?.removeFromSuperview()
+        }
+        stripLabel.stringValue = updated.displayHeading
+    }
+
     func addImage(_ bytes: Data, at point: CGPoint) {
         guard let image = NSImage(data: bytes), image.size.width > 0, image.size.height > 0 else { return }
         let id = UUID()
