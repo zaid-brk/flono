@@ -6,6 +6,7 @@ final class Toast: FloatingPanel {
 
     static let seconds = 6.0
     let undoButton = TabButton()
+    private let label = NSTextField(labelWithString: "")
     private var timer: Timer?
     private var undo: (() -> Void)?
 
@@ -13,7 +14,7 @@ final class Toast: FloatingPanel {
         super.init(frame: CGRect(origin: .zero, size: Panel.strip))
         // Deleting the last note hides the app to give the keyboard back. This stays.
         canHide = false
-        let label = NSTextField(labelWithString: "Note deleted")
+        label.stringValue = "Note deleted"
         label.font = .systemFont(ofSize: 13)
         label.textColor = .labelColor
         label.sizeToFit()
@@ -28,12 +29,22 @@ final class Toast: FloatingPanel {
     }
 
     func show(at frame: CGRect, undo: @escaping () -> Void) {
-        self.undo = undo
+        show("Note deleted", at: frame, button: "Undo", action: undo)
+    }
+
+    func show(_ message: String, at frame: CGRect, button: String? = nil, action: (() -> Void)? = nil) {
+        undo = action
+        label.stringValue = message
+        undoButton.isHidden = button == nil
+        undoButton.style(button ?? "", self, #selector(undoPressed))
+        undoButton.setFrameOrigin(CGPoint(x: frame.width - 12 - undoButton.frame.width, y: (frame.height - 24) / 2))
+        label.lineBreakMode = .byTruncatingTail
+        label.frame.size.width = (button == nil ? frame.width - 16 : undoButton.frame.minX - 4) - label.frame.minX
         setFrame(frame, display: true)
         orderFrontRegardless()
         countDown()
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
-            .announcement: "Note deleted. Undo Delete is in the Flono menu.",
+            .announcement: button == "Undo" ? "Note deleted. Undo Delete is in the Flono menu." : message,
             .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 

@@ -311,6 +311,8 @@ private struct Asked {
             }
             terms.append(word)
         }
+        // In "exam room" the value is a room number, even if the date appears first.
+        if !isFixed, shape == .date, terms.contains("room") || terms.contains("rm") { shape = .code }
         // Nearly every note says only "plate".
         if terms.contains("plate") { terms.removeAll { ["license", "licence"].contains($0) } }
         // A network's name and password share a line, which may say only "wifi".

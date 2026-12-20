@@ -63,9 +63,11 @@ final class ShortcutTests: XCTestCase {
         let notes = Shortcut(), pull = Shortcut()
         defer { notes.stop(); pull.stop() }
         var fired = [String]()
-        try notes.start(.shift) { fired.append("notes") }
-        // Not the default, which an installed copy of the app may hold.
-        try pull.start(.pullShift) { fired.append("pull") }
+        try notes.start(.command) { fired.append("notes") }
+        // The installed and QA builds can both own Pull shortcuts.
+        let answer = { fired.append("pull") }
+        do { try pull.start(.pullShift, toggle: answer) }
+        catch { try pull.start(.pullSpace, toggle: answer) }
         let id = try XCTUnwrap(pull.registrationID)
         XCTAssertFalse(notes.receive(id: id, down: true))
         XCTAssertTrue(pull.receive(id: id, down: true))
@@ -78,9 +80,9 @@ final class ShortcutTests: XCTestCase {
         let second = Shortcut()
         defer { first.stop(); second.stop() }
         try first.start(.command) {}
-        try second.start(.shift) {}
+        try second.start(.captureFour) {}
         XCTAssertThrowsError(try second.start(.command) {})
-        XCTAssertEqual(second.binding, .shift)
+        XCTAssertEqual(second.binding, .captureFour)
         let old = try XCTUnwrap(second.registrationID)
         first.stop()
         try second.start(.command) {}

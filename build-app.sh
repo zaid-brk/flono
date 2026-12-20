@@ -8,6 +8,12 @@ if [ "${1:-}" = "--preview" ]; then
     name="Flono Preview"
     identifier=com.zaidbrk.FloatingNotes.preview
 fi
+qa=""
+if [ "${1:-}" = "--capture-qa" ]; then
+    name="Flono Capture QA"
+    identifier=com.zaidbrk.FloatingNotes.captureQA
+    qa="<key>FlonoQA</key><true/>"
+fi
 app=".build/$name.app"
 resources="$app/Contents/Resources"
 icons=".build/Flono.iconset"
@@ -34,6 +40,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key><string>0.1</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSUIElement</key><true/>
+    $qa
     <key>NSServices</key>
     <array><dict>
         <key>NSMenuItem</key><dict><key>default</key><string>New $name Note</string></dict>

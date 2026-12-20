@@ -7,6 +7,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
     let editor = Editor()
     let titleField = NSTextField()
+    private let sourceLine: NSControl?
     let header = Header()
     private let page = NSView()
     private let scroll = NSScrollView()
@@ -73,6 +74,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
     init(_ note: Note, store: Store, frame: CGRect) {
         self.note = note
+        sourceLine = note.source?.line()
         self.store = store
         super.init(frame: frame, resizable: true)
         delegate = self
@@ -106,6 +108,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         titleField.delegate = self
         titleField.setAccessibilityLabel("Title")
         page.addSubview(titleField)
+        if let sourceLine { page.addSubview(sourceLine) }
 
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -220,8 +223,10 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         let width = size.width - Self.inset * 2
         titleField.autoresizingMask = [.width, .minYMargin]
         titleField.frame = CGRect(x: Self.inset - 2, y: size.height - 70, width: width + 4, height: 25)
+        sourceLine?.autoresizingMask = [.width, .minYMargin]
+        sourceLine?.frame = CGRect(x: Self.inset - 2, y: size.height - 91, width: width + 4, height: 20)
         scroll.autoresizingMask = [.width, .height]
-        scroll.frame = CGRect(x: Self.inset, y: 16, width: width, height: size.height - 94)
+        scroll.frame = CGRect(x: Self.inset, y: 16, width: width, height: size.height - 94 - (sourceLine == nil ? 0 : 21))
         editor.frame.size.width = scroll.contentSize.width
         editor.minSize = CGSize(width: 0, height: scroll.contentSize.height)
         editor.sizeToFit()
@@ -237,7 +242,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         stripLabel.isHidden = !on
         stripDue.isHidden = !on
         bell.isHidden = on || bell.title.isEmpty
-        stripLabel.stringValue = current.heading
+        stripLabel.stringValue = current.displayHeading
         page.alphaValue = on ? 0 : 1
         stripLabel.alphaValue = on ? 1 : 0
         stripDue.alphaValue = on ? 1 : 0
@@ -535,7 +540,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
             target = fit(fullFrame)
         }
         note.collapsed = collapsing
-        stripLabel.stringValue = current.heading
+        stripLabel.stringValue = current.displayHeading
         page.autoresizingMask = [.minXMargin, .minYMargin]
         page.isHidden = false
         stripLabel.isHidden = false
@@ -748,6 +753,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if !note.collapsed, note.source?.handleShortcut(event) == true { return true }
         if performEdit(event) { return true }
         if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "d", !note.collapsed {
             toggleDrawing()

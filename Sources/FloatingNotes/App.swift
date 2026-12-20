@@ -3,7 +3,10 @@ import ServiceManagement
 
 @MainActor
 final class App: NSObject, NSApplicationDelegate {
-    let shortcut = Shortcut(), pullShortcut = Shortcut()
+    let shortcut = Shortcut(), pullShortcut = Shortcut(), captureShortcut = Shortcut()
+    let chooser = CaptureChooser()
+    lazy var captureToast = Toast()
+    var capturing = false
     var status: NSStatusItem!
     var store: Store! {
         didSet {
@@ -135,12 +138,18 @@ final class App: NSObject, NSApplicationDelegate {
             status.menu = NSMenu()
             status.menu?.delegate = self
             NSApp.servicesProvider = self
-            if testing { toggle() }
+            if testing, smokeDirectory == nil { toggle() }
             let choice = Binding(rawValue: defaults.string(forKey: "shortcut") ?? "") ?? .control
             if !CommandLine.arguments.contains("--smoke-test") {
                 configure(choice)
                 // If another app has it, the menu says so. An alert at every launch would be too much.
                 try? pullWith(pullChoice)
+                try? captureWith(captureChoice)
+                for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
+                    NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.chooser.cancel() }
+                    }
+                }
             }
         } catch {
             show(error)
@@ -157,6 +166,7 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         shortcut.stop()
         pullShortcut.stop()
+        captureShortcut.stop()
     }
 
     private func configure(_ choice: Binding) {
@@ -194,6 +204,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggle() {
+        chooser.cancel()
         list.orderOut(nil)
         cheatSheet.dismiss()
         picker.orderOut(nil)
@@ -242,7 +253,7 @@ final class App: NSObject, NSApplicationDelegate {
         return true
     }
 
-    private var placement: Placement {
+    var placement: Placement {
         let screens = NSScreen.screens
         let active = screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         return Placement(screens: screens.map(\.visibleFrame),
@@ -280,7 +291,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     /// A new note in the color after the last one used.
-    private func blank() -> Note {
+    func blank() -> Note {
         let last = panels.last?.note.accent ?? defaults.string(forKey: "lastAccent").flatMap(Accent.init)
         let note = Note(accent: last?.next ?? .lime)
         defaults.set(note.accent.rawValue, forKey: "lastAccent")
@@ -358,6 +369,7 @@ final class App: NSObject, NSApplicationDelegate {
     @objc func showArchived() { present(.archived) }
     @objc func showDeleted() { present(.deleted) }
     @objc func togglePull() {
+        chooser.cancel()
         if list.isVisible, list.kind == .pull { list.cancel?(); return }
         // Hiding the last note can hide the app, and then nothing would show.
         NSApp.unhideWithoutActivation()
@@ -400,6 +412,7 @@ final class App: NSObject, NSApplicationDelegate {
         list.search = { [weak self] query, notes in
             self.map { FloatingNotes.rows(query, in: notes, $0.store, $0.reader, answersFirst: kind == .pull) } ?? ([], [])
         }
+        list.preview = { [weak self] in try? self?.store.image($0) }
         list.read = { [weak self] in self?.store.words(inImage: $0) }
         list.erase = { [weak self] in self?.erase($0) }
         list.cancel = { [weak self, weak origin] in
@@ -437,11 +450,11 @@ final class App: NSObject, NSApplicationDelegate {
                 note.makeKeyAndOrderFront(nil)
             } else { self.returnFocus() }
         }
-        cheatSheet.show(shortcut.binding, pullShortcut.binding, at: layout.fit(frame))
+        cheatSheet.show(shortcut.binding, pullShortcut.binding, captureShortcut.binding, at: layout.fit(frame))
     }
 
     /// Small windows need a denser background than notes do to stay readable over text.
-    private func tint(_ panel: FloatingPanel, _ tint: Tint) {
+    func tint(_ panel: FloatingPanel, _ tint: Tint) {
         panel.backdrop.color = tint.color
         panel.backdrop.opacity = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : max(opacity, 0.8)
     }
@@ -596,23 +609,32 @@ final class App: NSObject, NSApplicationDelegate {
     /// One that cannot be read must not be tried after every write. The next launch tries it again.
     private var tried = Set<UUID>()
 
-    /// Reads the words in new images one at a time, off the main thread. Each takes about a second.
-    private func readImages() {
-        guard let store, !reading else { return }
+    private var readAgain = false
+
+    /// A capture can arrive while a previous batch is still being read.
+    func readImages() {
+        guard let store else { return }
+        guard !reading else { readAgain = true; return }
+        readAgain = false
         reading = true
         let tried = tried
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let new = ((try? store.unread()) ?? []).filter { !tried.contains($0) }
             for id in new {
                 autoreleasepool {
-                    if let bytes = try? store.image(id), let words = words(in: bytes) { try? store.keep(words, readIn: id) }
+                    if let bytes = try? store.image(id), let words = words(in: bytes),
+                       (try? store.keep(words, readIn: id)) != nil, !words.isEmpty {
+                        DispatchQueue.main.async { [weak self] in
+                            if self?.store === store { self?.list.searchAgain() }
+                        }
+                    }
                 }
             }
             DispatchQueue.main.async { [weak self] in
                 self?.reading = false
                 if self?.store === store { self?.tried.formUnion(new) }
                 // A backup may have taken its place meanwhile.
-                if let self, self.store !== store { self.readImages() }
+                if let self, self.store !== store || self.readAgain { self.readImages() }
             }
         }
     }
@@ -663,6 +685,7 @@ final class App: NSObject, NSApplicationDelegate {
             }
             list.orderOut(nil)
             toast.dismiss()
+            captureToast.dismiss()
             panels.forEach { $0.close() }
             NSApp.unhideWithoutActivation()
             // Opens the drafts of the restored library, as after a launch.
@@ -687,6 +710,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
+        chooser.cancel()
         list.orderOut(nil)
         let layout = placement
         var occupied = [CGRect]()
@@ -724,6 +748,7 @@ extension App: NSMenuDelegate {
         }
         _ = item(panels.contains(where: { $0.isVisible }) ? "Hide Notes" : "Show Notes", #selector(toggle))
         _ = item("New Note", #selector(newNote), key: "n")
+        _ = item("Quick Capture", #selector(quickCapture))
         let current = panels.first(where: { $0.isKeyWindow }) ?? lastFocused
         if let current, current.isVisible, panels.contains(current) {
             let save = item("Save and Exit", #selector(Panel.saveAndExit), key: "s")
@@ -753,6 +778,16 @@ extension App: NSMenuDelegate {
             entry.state = shortcut.binding == choice ? .on : .off
         }
         menu.addItem(withTitle: "Shortcut", action: nil, keyEquivalent: "").submenu = shortcuts
+        let captures = NSMenu()
+        for choice in Binding.forCapture {
+            let entry = captures.addItem(withTitle: choice.rawValue, action: #selector(chooseCaptureShortcut), keyEquivalent: "")
+            entry.target = self
+            entry.state = captureShortcut.binding == choice ? .on : .off
+        }
+        menu.addItem(withTitle: "Capture Shortcut", action: nil, keyEquivalent: "").submenu = captures
+        if captureShortcut.binding != captureChoice {
+            menu.addItem(withTitle: "\(captureChoice.rawValue) is already in use. Choose another above.", action: nil, keyEquivalent: "")
+        }
         let pulls = NSMenu()
         for choice in Binding.forPull {
             let entry = pulls.addItem(withTitle: choice.rawValue, action: #selector(choosePullShortcut), keyEquivalent: "")
@@ -771,7 +806,7 @@ extension App: NSMenuDelegate {
         do {
             let notes = try savedNotes()
             for note in notes.filter({ !$0.archived }).prefix(5) {
-                item(String(note.heading.prefix(40)), #selector(reopen)).representedObject = note
+                item(String(note.displayHeading.prefix(40)), #selector(reopen)).representedObject = note
             }
             let due = notes.flatMap(\.due), reminders = menu.addItem(withTitle: "Reminders", action: nil, keyEquivalent: "")
             reminders.submenu = remindersMenu(due)
