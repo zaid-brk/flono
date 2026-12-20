@@ -7,9 +7,11 @@ final class App: NSObject, NSApplicationDelegate {
     let chooser = CaptureChooser()
     lazy var captureToast = Toast()
     var capturing = false
+    var recentShot: RecentShot?
     var status: NSStatusItem!
     var store: Store! {
         didSet {
+            recentShot = nil
             store?.didWrite = { [weak self] in DispatchQueue.main.async { self?.remindersChanged() } }
             // At launch, and when a backup brings in other reminders, and images it has no words for.
             tried = []
@@ -350,7 +352,7 @@ final class App: NSObject, NSApplicationDelegate {
     // MARK: Saved notes
 
     /// Saved notes, pinned and then newest first, with the latest text of any that are open.
-    private func savedNotes() throws -> [Note] {
+    func savedNotes() throws -> [Note] {
         try store.load().filter { $0.saved && $0.deleted == nil }
             .map { note in panels.first { $0.note.id == note.id }?.current ?? note }
             .sorted { ($0.pinned ? 1 : 0, $0.modified) > ($1.pinned ? 1 : 0, $1.modified) }
@@ -414,6 +416,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         list.preview = { [weak self] in try? self?.store.image($0) }
         list.read = { [weak self] in self?.store.words(inImage: $0) }
+        list.deleteNote = { [weak self] in self?.deleteFromList($0) }
         list.erase = { [weak self] in self?.erase($0) }
         list.cancel = { [weak self, weak origin] in
             if let origin, origin.isVisible {
@@ -461,7 +464,24 @@ final class App: NSObject, NSApplicationDelegate {
 
     // MARK: Deleting
 
+    private func deleteFromList(_ id: UUID) {
+        if let panel = panels.first(where: { $0.note.id == id }) {
+            panel.deleteNote()
+            return
+        }
+        do {
+            guard var note = try store.savedNote(id) else { return }
+            note.deleted = .now
+            try store.flush(note)
+            offerUndo(note, from: list.frame)
+        } catch { show(error) }
+    }
+
     private func offerUndo(_ note: Note, from frame: CGRect?) {
+        if recentShot?.noteID == note.id {
+            recentShot = nil
+            captureToast.dismiss()
+        }
         // An open list would still offer the deleted note.
         list.orderOut(nil)
         tint(toast, note.tint ?? background)

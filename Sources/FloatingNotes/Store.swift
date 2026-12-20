@@ -617,12 +617,22 @@ final class Store {
     func flush(_ note: Note) throws { try queue.sync { try saving { try write(note) } } }
     func flush(_ notes: [Note]) throws { try queue.sync { try saving { try transaction { for note in notes { try write(note) } } } } }
 
+    func savedNote(_ id: UUID) throws -> Note? {
+        try queue.sync {
+            try notes("SELECT document FROM notes WHERE id = ?", id).first { $0.saved && $0.deleted == nil }
+        }
+    }
+
     /// A failed capture must leave neither a note nor an unattached screenshot.
-    func saveCapture(_ note: Note, png: Data?) throws {
+    func saveCapture(_ note: Note, png: Data?, movingFrom previous: Note? = nil, discardEmpty: Bool = false) throws {
         try queue.sync {
             try saving {
                 try transaction {
-                    if let png, let image = note.images.first {
+                    if let previous {
+                        if discardEmpty && previous.isBlank { try remove(previous) }
+                        else { try write(previous) }
+                    }
+                    if let png, let image = note.images.last {
                         try execute("INSERT INTO images VALUES (?, ?)", key: image.id, data: png)
                     }
                     try write(note)

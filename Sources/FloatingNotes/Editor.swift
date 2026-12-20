@@ -74,7 +74,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     var receiveImage: ((Data, CGPoint) -> Void)?
 
     var pictures: [Picture] { subviews.compactMap { $0 as? Picture } }
-    var placed: [Placed] { pictures.map { Placed(id: $0.id, frame: $0.frame) } }
+    var placed: [Placed] { pictures.map { Placed(id: $0.id, frame: $0.frame, source: $0.source) } }
 
     // The text view lists only its text to VoiceOver. The pictures on it are reachable too.
     override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []) + pictures }
@@ -99,8 +99,9 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     }
 
     /// Quietly when opening a note, which is not an edit and cannot be undone.
-    func place(_ id: UUID, _ image: NSImage, _ frame: CGRect, quietly: Bool = false) {
+    func place(_ id: UUID, _ image: NSImage, _ frame: CGRect, quietly: Bool = false, source: CaptureSource? = nil) {
         let picture = Picture(id, image)
+        picture.source = source
         picture.frame = frame
         picture.changed = { [weak self, weak picture] old, _ in
             guard let self, let picture else { return }

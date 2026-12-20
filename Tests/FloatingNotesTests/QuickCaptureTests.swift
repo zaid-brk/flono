@@ -258,3 +258,85 @@ extension QuickCaptureTests {
         }
     }
 }
+
+extension QuickCaptureTests {
+    @MainActor func testScreenshotBurstAndChangeMenu() throws {
+        try withApp { app in
+            let png = try screenshot("Gate B12"), start = Date()
+            let target = Note(text: "Trip", saved: true)
+            try app.store.flush(target)
+            let a = try app.saveScreenshot(png, source: source, now: start)
+            app.open(a)
+            let b = try app.saveScreenshot(png, source: source, now: start.addingTimeInterval(110))
+            XCTAssertEqual(a.id, b.id)
+            XCTAssertEqual(b.images.count, 2)
+            XCTAssertGreaterThan(b.images.last!.frame.minY, b.images[0].frame.maxY)
+            XCTAssertEqual(app.panels.first?.current.images, b.images)
+            app.showScreenshot(b)
+            defer { app.captureToast.dismiss() }
+            XCTAssertFalse(app.captureToast.changeButton.isHidden)
+            XCTAssertLessThan(app.captureToast.changeButton.frame.maxX, app.captureToast.undoButton.frame.minX)
+            let menu = try app.screenshotMenu()
+            let i = menu.indexOfItem(withTitle: "Trip")
+            XCTAssertGreaterThan(i, 0)
+            menu.performActionForItem(at: i)
+            XCTAssertEqual(try app.store.savedNote(target.id)?.images.first?.id, b.images.last?.id)
+            XCTAssertEqual(app.panels.first?.current.images, a.images)
+            let c = try app.saveScreenshot(png, source: source)
+            XCTAssertEqual(c.id, target.id)
+            XCTAssertEqual(c.images.count, 2)
+            let create = try app.screenshotMenu()
+            create.performActionForItem(at: 0)
+            let id = try XCTUnwrap(app.recentShot?.noteID)
+            XCTAssertNotEqual(id, target.id)
+            XCTAssertEqual(try app.store.savedNote(id)?.images.first?.id, c.images.last?.id)
+            XCTAssertEqual(try app.store.savedNote(target.id)?.images.count, 1)
+            XCTAssertEqual(try app.store.load().count, 3)
+        }
+    }
+
+    @MainActor func testFirstMoveAndExpiredOrDeletedDestination() throws {
+        try withApp { app in
+            let png = try screenshot("Order"), start = Date()
+            let target = Note(text: "Orders", saved: true)
+            try app.store.flush(target)
+            let a = try app.saveScreenshot(png, source: source)
+            let b = try app.moveScreenshot(to: target.id, now: start)
+            XCTAssertNil(try app.store.savedNote(a.id))
+            XCTAssertEqual(b.images.first?.source, source)
+            let c = try app.saveScreenshot(png, source: source, now: start.addingTimeInterval(121))
+            XCTAssertNotEqual(c.id, target.id)
+            var deleted = c
+            deleted.deleted = .now
+            try app.store.flush(deleted)
+            let d = try app.saveScreenshot(png, source: source, now: start.addingTimeInterval(122))
+            XCTAssertNotEqual(c.id, d.id)
+            XCTAssertNil(try app.store.savedNote(c.id))
+        }
+    }
+
+    @MainActor func testDeleteFromClickedListRowAndUndo() throws {
+        try withApp { app in
+            let a = Note(text: "Match A", saved: true), b = Note(text: "Match B", saved: true)
+            try app.store.flush([a,b])
+            app.showList()
+            let list = app.list
+            XCTAssertNil(list.contextMenu(for: -1))
+            let row = list.table.rect(ofRow: 1)
+            let point = list.table.convert(CGPoint(x: row.midX, y: row.midY), to: nil)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                timestamp: 0, windowNumber: list.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            let menu = try XCTUnwrap(list.table.menu(for: event))
+            XCTAssertEqual(menu.items.first?.title, "Delete Note")
+            let id = list.shown[1].id
+            XCTAssertEqual(list.table.selectedRow, 0)
+            menu.performActionForItem(at: 0)
+            XCTAssertNil(try app.store.savedNote(id))
+            XCTAssertNotNil(try app.store.savedNote(list.shown[0].id))
+            app.toast.undoPressed()
+            XCTAssertNotNil(try app.store.savedNote(id))
+            app.showDeleted()
+            XCTAssertNil(list.contextMenu(for: 0))
+        }
+    }
+}

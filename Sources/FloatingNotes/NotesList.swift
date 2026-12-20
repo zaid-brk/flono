@@ -21,6 +21,15 @@ func matching(_ notes: [Note], _ query: String, _ pictures: (Note) -> String = {
 /// A floating list of notes. Type to filter, arrows to move, Return to open, Escape to go back.
 /// It shows the saved notes, only the archived ones, or the recently deleted ones.
 /// As Pull it is only a search field until something is typed. Return copies the answer and Command-Return opens the note.
+final class NoteTable: NSTableView {
+    var menuForRow: ((Int) -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let index = row(at: convert(event.locationInWindow, from: nil))
+        return menuForRow?(index)
+    }
+}
+
 final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     enum Kind { case saved, archived, deleted, pull }
     private static let top: CGFloat = 50
@@ -40,7 +49,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     }
 
     let filter = NSTextField()
-    let table = NSTableView()
+    let table = NoteTable()
     let emptyLabel = NSTextField(labelWithString: "")
     let dots = Accent.allCases.map(Dot.init)
     let restoreButton = TabButton(), eraseButton = TabButton(), emptyButton = TabButton()
@@ -63,6 +72,21 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     /// Tests use their own, so they never touch the clipboard.
     var clipboard = NSPasteboard.general
     var cancel: (() -> Void)?
+    var deleteNote: ((UUID) -> Void)?
+
+    func contextMenu(for row: Int) -> NSMenu? {
+        guard kind == .saved || kind == .archived, rows.indices.contains(row) else { return nil }
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: "Delete Note", action: #selector(deletePressed), keyEquivalent: "")
+        item.target = self
+        item.representedObject = rows[row].note.id
+        return menu
+    }
+
+    @objc private func deletePressed(_ item: NSMenuItem) {
+        if let id = item.representedObject as? UUID { deleteNote?(id) }
+    }
+
     var erase: (([Note]) -> Void)?
 
     init() {
@@ -73,6 +97,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     }
 
     private func build() {
+        table.menuForRow = { [weak self] in self?.contextMenu(for: $0) }
         let bounds = surface.bounds
         filter.isBordered = false
         filter.drawsBackground = false
@@ -288,7 +313,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
            // Text selected in the filter comes first.
            filter.currentEditor()?.selectedRange.length ?? 0 == 0, copyAnswer() { return true }
         if kind == .pull, rows.indices.contains(table.selectedRow),
-           rows[table.selectedRow].note.source?.handleShortcut(event) == true { return true }
+           captureSource(rows[table.selectedRow])?.handleShortcut(event) == true { return true }
         if kind == .pull, event.charactersIgnoringModifiers == "\r",
            event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
             pick(table.selectedRow)
@@ -320,10 +345,20 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         return date.formatted(.dateTime.day().month())
     }
 
+    private func captureSource(_ row: Row) -> CaptureSource? {
+        if let index = row.fact?.image, row.note.images.indices.contains(index) {
+            return row.note.images[index].source ?? row.note.source
+        }
+        if row.fact == nil, let match = picture(of: words, in: row.note, read) {
+            return row.note.images.first { $0.id == match.id }?.source ?? row.note.source
+        }
+        return row.note.source
+    }
+
     private func describe(_ row: Row) -> String {
         let note = row.note
         var sourceInfo = [String]()
-        if kind == .pull, let source = note.source {
+        if kind == .pull, let source = captureSource(row) {
             sourceInfo.append(source.detail)
             if source.link != nil { sourceInfo.append(source.openHint) }
         }
@@ -337,7 +372,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
 
     private func height(_ row: Row) -> CGFloat {
         guard kind == .pull else { return table.rowHeight }
-        return (row.answer != nil ? Self.answerRow : table.rowHeight) + (row.note.source == nil ? 0 : 20)
+        return (row.answer != nil ? Self.answerRow : table.rowHeight) + (captureSource(row) == nil ? 0 : 20)
     }
 
     private func thumbnail(for row: Row) -> NSImageView? {
@@ -384,7 +419,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         let note = rows[row].note, isClosest = rows[row].isClosest, fact = rows[row].fact.map { excerpt(of: $0, isClosest: isClosest) }
         let line = fact?.line ?? (self.words.isEmpty ? nil : excerpt(of: note, self.words, read)), tall = height(rows[row])
         let cell = NSTableCellView(frame: CGRect(x: 0, y: 0, width: frame.width, height: tall))
-        let source = kind == .pull ? note.source : nil
+        let source = kind == .pull ? captureSource(rows[row]) : nil
         var start: CGFloat = 36
         if source != nil, let image = thumbnail(for: rows[row]) {
             image.frame = CGRect(x: start, y: 8, width: 64, height: tall - 16)
