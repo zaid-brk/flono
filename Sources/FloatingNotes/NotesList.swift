@@ -70,17 +70,46 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     private var hasDots: Bool { kind == .saved || kind == .archived }
     var choose: ((Row) -> Void)?
     /// Tests use their own, so they never touch the clipboard.
+    var stillCurrent: ((Row) -> Bool)?
+    var teach: ((String, Row?, Bool) -> Void)?
+    var needsChoice = false
+    let addAnswer = TabButton()
+    var offerFolder = false
+    var folderAction: ((Bool) -> Void)?
+    let folderButton = TabButton(), skipButton = TabButton()
+    var directPaste = false
+    var targetField: PasteTarget?
     var clipboard = NSPasteboard.general
     var cancel: (() -> Void)?
     var deleteNote: ((UUID) -> Void)?
 
     func contextMenu(for row: Int) -> NSMenu? {
-        guard kind == .saved || kind == .archived, rows.indices.contains(row) else { return nil }
+        guard rows.indices.contains(row) else { return nil }
+        if kind == .pull {
+            guard rows[row].answer != nil else { return nil }
+            let menu = NSMenu()
+            let item = menu.addItem(withTitle: rows[row].remembered ? "Edit Remembered Phrase…" : "Remember This Answer…",
+                                    action: #selector(rememberPressed), keyEquivalent: "")
+            item.target = self
+            item.representedObject = rows[row]
+            return menu
+        }
+        guard !trash else { return nil }
         let menu = NSMenu()
         let item = menu.addItem(withTitle: "Delete Note", action: #selector(deletePressed), keyEquivalent: "")
         item.target = self
         item.representedObject = rows[row].note.id
         return menu
+    }
+
+    @objc private func rememberPressed(_ sender: NSMenuItem) {
+        guard let row = sender.representedObject as? Row else { return }
+        teach?(filter.stringValue, row, row.remembered)
+    }
+
+    @objc private func addPressed() {
+        let row = rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil
+        teach?(filter.stringValue, row?.answer == nil ? nil : row, row?.remembered == true)
     }
 
     @objc private func deletePressed(_ item: NSMenuItem) {
@@ -97,6 +126,15 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     }
 
     private func build() {
+        addAnswer.style("Add an answer", self, #selector(addPressed))
+        addAnswer.isHidden = true
+        surface.addSubview(addAnswer)
+        folderButton.style("Choose screenshots folder…", self, #selector(folderPressed))
+        skipButton.style("Skip", self, #selector(folderPressed))
+        for button in [folderButton, skipButton] {
+            button.isHidden = true
+            surface.addSubview(button)
+        }
         table.menuForRow = { [weak self] in self?.contextMenu(for: $0) }
         let bounds = surface.bounds
         filter.isBordered = false
@@ -205,6 +243,24 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         if isVisible, !filter.stringValue.isEmpty, table.selectedRow <= 0 { refresh() }
     }
 
+    @objc private func folderPressed(_ sender: NSButton) {
+        offerFolder = false
+        refresh()
+        folderAction?(sender === skipButton)
+    }
+
+    func refreshScreenshots() {
+        guard kind == .pull else { return }
+        if !isVisible {
+            rows.removeAll()
+            table.reloadData()
+            return
+        }
+        let id = rows.indices.contains(table.selectedRow) ? rows[table.selectedRow].note.id : nil
+        refresh()
+        if let id, let index = rows.firstIndex(where: { $0.note.id == id }) { select(index) }
+    }
+
     private func refresh() {
         let color = dots.first { $0.state == .on }?.accent
         let searching = !filter.stringValue.allSatisfy(\.isWhitespace)
@@ -224,16 +280,25 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
             }
         } else { searching || color != nil ? "No matches" : "Only archived notes" }
         // Pull waits for a question with nothing but its field.
-        let waits = kind == .pull && !searching && !all.isEmpty
+        let offer = kind == .pull && !searching && offerFolder
+        folderButton.isHidden = !offer
+        skipButton.isHidden = !offer
+        folderButton.setFrameOrigin(CGPoint(x: 12, y: 7))
+        skipButton.setFrameOrigin(CGPoint(x: frame.width - skipButton.frame.width - 12, y: 7))
+        if kind == .pull && searching { emptyLabel.stringValue = "No matches" }
+        let waits = kind == .pull && !searching
         emptyLabel.isHidden = !shown.isEmpty || waits
         line.isHidden = waits
         scroll.isHidden = shown.isEmpty
         let buttons = trash && !all.isEmpty
         [restoreButton, eraseButton, emptyButton].forEach { $0.isHidden = !buttons }
         [restoreButton, eraseButton].forEach { $0.isEnabled = !shown.isEmpty }
-        let below = Self.bottom + (buttons ? Self.footer : 0)
+        let teaching = kind == .pull && searching && teach != nil
+        addAnswer.isHidden = !teaching
+        if teaching { updateTeaching(rows.first) }
+        let below = Self.bottom + (buttons || teaching ? Self.footer : 0)
         let tall = min(max(rows.map(height).reduce(0, +), Self.row), Self.row * CGFloat(Self.maxRows))
-        let height = waits ? 46 : Self.top + (hasDots ? Self.dotRow : 0) + tall + below
+        let height = waits ? (offer ? 84 : 46) : Self.top + (hasDots ? Self.dotRow : 0) + tall + below
         setFrame(CGRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height), display: true)
         scroll.frame = CGRect(x: 0, y: below, width: frame.width, height: tall)
         emptyLabel.setFrameOrigin(CGPoint(x: 18, y: below + 8))
@@ -241,10 +306,18 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         if !shown.isEmpty { select(0) } else if !waits { announce(emptyLabel.stringValue) }
     }
 
+    private func updateTeaching(_ row: Row?) {
+        guard !addAnswer.isHidden else { return }
+        let title = row?.remembered == true ? "Edit remembered phrase…" : row?.answer == nil ? "Add an answer…" : "Remember this answer…"
+        addAnswer.style((needsChoice ? "Choose again · " : "") + title, self, #selector(addPressed))
+        addAnswer.setFrameOrigin(CGPoint(x: 12, y: 9))
+    }
+
     private func select(_ row: Int) {
         guard shown.indices.contains(row) else { return }
         table.selectRowIndexes([row], byExtendingSelection: false)
         table.scrollRowToVisible(row)
+        updateTeaching(rows[row])
         announce(describe(rows[row]))
     }
 
@@ -260,10 +333,23 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         case #selector(moveDown): select(table.selectedRow + 1)
         case #selector(insertNewline):
             // Only an answer can be copied, never a line that is only close.
-            if kind != .pull { pick(table.selectedRow) } else if !copyAnswer() { NSSound.beep() }
+            if kind != .pull { pick(table.selectedRow) }
+            else if directPaste {
+                guard validSelection(), let answer = rows[table.selectedRow].answer else { NSSound.beep(); return true }
+                if targetField?.paste(answer) == true { cancel?() }
+                else {
+                    let selected = table.selectedRow
+                    targetField = nil
+                    table.reloadData()
+                    select(max(0, selected))
+                    announce("Field unavailable. Press Command C to copy.")
+                }
+            } else if !copyAnswer() { NSSound.beep() }
         case #selector(cancelOperation): cancel?()
         case #selector(insertTab):
             if hasDots { makeFirstResponder(dots[0]) }
+            else if !addAnswer.isHidden { makeFirstResponder(addAnswer) }
+            else if !folderButton.isHidden { makeFirstResponder(folderButton) }
             else if trash, !restoreButton.isHidden { makeFirstResponder(shown.isEmpty ? emptyButton : restoreButton) }
         case #selector(insertBacktab):
             if hasDots { makeFirstResponder(dots.last) }
@@ -288,12 +374,25 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     override func cancelOperation(_ sender: Any?) { cancel?() }
 
     private func pick(_ row: Int) {
-        if rows.indices.contains(row) { choose?(rows[row]) }
+        guard rows.indices.contains(row) else { return }
+        if stillCurrent?(rows[row]) == false { refresh(); return }
+        choose?(rows[row])
     }
 
     /// Copies the answer in the selected row and goes back, ready to paste.
+    private var returnAction: String {
+        guard directPaste else { return "↩ Copy" }
+        return targetField != nil ? "↩ Paste" : "No target · ⌘C Copy"
+    }
+
+    private func validSelection() -> Bool {
+        guard rows.indices.contains(table.selectedRow) else { return false }
+        if rows[table.selectedRow].screenshot?.available == false || stillCurrent?(rows[table.selectedRow]) == false { refresh(); return false }
+        return true
+    }
+
     private func copyAnswer() -> Bool {
-        guard !trash, rows.indices.contains(table.selectedRow),
+        guard !trash, validSelection(),
               let answer = rows[table.selectedRow].answer else { return false }
         clipboard.clearContents()
         clipboard.setString(answer, forType: .string)
@@ -323,7 +422,10 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     }
 
     // Clicking anywhere else puts the list away.
-    func windowDidResignKey(_ notification: Notification) { orderOut(nil) }
+    func windowDidResignKey(_ notification: Notification) {
+        targetField = nil
+        orderOut(nil)
+    }
 
     // MARK: Rows
 
@@ -367,7 +469,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
             + note.tags.map { "tag " + $0 } + [detail(note)] + sourceInfo
             + (row.answer != nil && kind != .pull ? ["Command C copies it"] : words.isEmpty ? []
                 : [row.fact.map { excerpt(of: $0, isClosest: row.isClosest).line } ?? excerpt(of: note, words, read)].compactMap { $0 })
-            + (kind != .pull ? [] : [row.answer == nil ? "Command Return opens it" : "Return copies it, Command Return opens it"])).joined(separator: ", ")
+            + (kind != .pull ? [] : [row.answer == nil ? "Command Return opens it" : "\(returnAction), Command Return opens it"])).joined(separator: ", ")
     }
 
     private func height(_ row: Row) -> CGFloat {
@@ -409,6 +511,13 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         return view
     }
 
+    private func markScreenshot(_ cell: NSTableCellView, start: inout CGFloat, height: CGFloat) {
+        let icon = NSImageView(image: NSImage(systemSymbolName: "photo", accessibilityDescription: "Screenshot")!)
+        icon.frame = CGRect(x: start, y: height / 2 - 9, width: 18, height: 18)
+        cell.addSubview(icon)
+        start += 24
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { height(rows[row]) }
@@ -431,6 +540,9 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
             field.frame = CGRect(x: start, y: 24, width: min(field.intrinsicContentSize.width + 4, cell.bounds.width - start - 18), height: 20)
             cell.addSubview(field)
         }
+        if rows[row].screenshot != nil {
+            markScreenshot(cell, start: &start, height: tall)
+        }
         // The title and what sits beside it move up to make room for the line below.
         let middle = line == nil && kind != .pull ? tall / 2 : Self.tallRow - 16 + (source == nil ? 0 : 20)
         let mark = NSImageView(image: note.accent.bookmark)
@@ -451,7 +563,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         }
         let screenshot = source != nil && !note.images.isEmpty && note.title.isEmpty && note.text.isEmpty
         let heading = screenshot ? (source?.app.map { "Screenshot from " + $0 } ?? "Screenshot") : note.displayHeading
-        let words = NSMutableAttributedString(string: heading, attributes: [
+        let words = NSMutableAttributedString(string: (rows[row].remembered ? "Remembered · " : "") + heading, attributes: [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor])
         words.append(NSAttributedString(string: note.tags.map { "  #" + $0 }.joined(), attributes: [
             .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]))
@@ -483,7 +595,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
                 value.font = .systemFont(ofSize: 17, weight: .semibold)
                 value.lineBreakMode = .byTruncatingMiddle
                 let height = value.intrinsicContentSize.height
-                value.frame = CGRect(x: start, y: tall - 20 - height / 2, width: hint("\u{21A9} Copy", at: tall - 20) - start, height: height)
+                value.frame = CGRect(x: start, y: tall - 20 - height / 2, width: hint(returnAction, at: tall - 20) - start, height: height)
                 parts.append(value)
             }
         } else if fact?.answer != nil { end = hint("\u{2318}C", at: 16) }

@@ -7,10 +7,23 @@ final class App: NSObject, NSApplicationDelegate {
     let chooser = CaptureChooser()
     lazy var captureToast = Toast()
     var capturing = false
+    var answers: AnswerBook!
+    var screenshots: ScreenshotFolder!
+    var screenshotReader = Reader()
     var recentShot: RecentShot?
     var status: NSStatusItem!
     var store: Store! {
         didSet {
+            screenshotReader = Reader()
+            answers = AnswerBook(directory: store.url.deletingLastPathComponent())
+            screenshots?.stop()
+            screenshots = ScreenshotFolder(directory: store.url.deletingLastPathComponent())
+            screenshots.changed = { [weak self] in
+                guard let self else { return }
+                self.screenshotReader = Reader()
+                self.list.refreshScreenshots()
+            }
+            screenshots.start()
             recentShot = nil
             store?.didWrite = { [weak self] in DispatchQueue.main.async { self?.remindersChanged() } }
             // At launch, and when a backup brings in other reminders, and images it has no words for.
@@ -166,6 +179,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        PasteHandoff.finish()
         shortcut.stop()
         pullShortcut.stop()
         captureShortcut.stop()
@@ -404,7 +418,21 @@ final class App: NSObject, NSApplicationDelegate {
         // Over the note in use, just below its title. Otherwise in the upper middle of the screen.
         let top = origin == nil ? around.maxY - around.height / 5 : around.maxY - min(76, around.height + 8)
         tint(list, background)
+        list.directPaste = kind == .pull && defaults.bool(forKey: "directPaste")
+        list.targetField = list.directPaste && origin == nil ? PasteTarget.focused() : nil
+        list.stillCurrent = { [weak self] row in
+            guard let self, row.remembered else { return true }
+            let current = self.answers.lookup(self.list.filter.stringValue)?.resolve(self.store, files: self.screenshots.files)
+            return current?.note.id == row.note.id && current?.answer == row.answer
+        }
+        list.teach = { [weak self] in self?.teach($0, row: $1, editing: $2) }
+        list.offerFolder = kind == .pull && screenshots.root == nil && !defaults.bool(forKey: "skipScreenshots")
+        list.folderAction = { [weak self] skip in
+            if skip { self?.defaults.set(true, forKey: "skipScreenshots") }
+            else { self?.chooseFolder() }
+        }
         list.choose = { [weak self] in
+            if let shot = $0.screenshot { self?.previewScreenshot(shot, $0.fact); return }
             guard let self, let note = trash ? self.undelete($0.note) : $0.note else { return }
             let words = self.list.words, fact = $0.fact
             let image = fact.map { $0.image.map { note.images[$0].id } } ?? picture(of: words, in: note, self.list.read)?.id
@@ -412,7 +440,22 @@ final class App: NSObject, NSApplicationDelegate {
             if let image { self.panels.first { $0.note.id == note.id }?.jump(toImage: image) }
         }
         list.search = { [weak self] query, notes in
-            self.map { FloatingNotes.rows(query, in: notes, $0.store, $0.reader, answersFirst: kind == .pull) } ?? ([], [])
+            guard let self else { return ([], []) }
+            var result = FloatingNotes.rows(query, in: notes, self.store, self.reader, answersFirst: kind == .pull)
+            if kind == .pull && !query.isEmpty {
+                let external = self.screenshots.results(query, reader: self.screenshotReader)
+                if ["my address", "address"].contains(AnswerLink.key(query)) {
+                    let addresses = addressRows(notes)
+                    let ids = Set(addresses.map { $0.note.id })
+                    result.rows.removeAll { ids.contains($0.note.id) }
+                    result.rows.insert(contentsOf: addresses, at: 0)
+                }
+                let index = result.rows.firstIndex { $0.answer == nil } ?? result.rows.count
+                result.rows.insert(contentsOf: external.filter { $0.answer != nil }, at: index)
+                result.rows += external.filter { $0.answer == nil }
+                self.prioritize(query, rows: &result.rows)
+            }
+            return result
         }
         list.preview = { [weak self] in try? self?.store.image($0) }
         list.read = { [weak self] in self?.store.words(inImage: $0) }
@@ -808,6 +851,8 @@ extension App: NSMenuDelegate {
         if captureShortcut.binding != captureChoice {
             menu.addItem(withTitle: "\(captureChoice.rawValue) is already in use. Choose another above.", action: nil, keyEquivalent: "")
         }
+        menu.addItem(withTitle: "Screenshots", action: nil, keyEquivalent: "").submenu = screenshotSettings()
+        item("Direct Paste in Pull", #selector(toggleDirectPaste)).state = defaults.bool(forKey: "directPaste") ? .on : .off
         let pulls = NSMenu()
         for choice in Binding.forPull {
             let entry = pulls.addItem(withTitle: choice.rawValue, action: #selector(choosePullShortcut), keyEquivalent: "")

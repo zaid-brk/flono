@@ -320,6 +320,8 @@ final class AnswerTests: XCTestCase {
         func press(_ command: Selector) { _ = app.list.control(app.list.filter, textView: NSTextView(), doCommandBy: command) }
 
         app.togglePull()
+        XCTAssertFalse(app.list.folderButton.isHidden)
+        app.list.skipButton.performClick(nil)
         XCTAssertEqual(app.list.frame.height, 46)
         XCTAssertTrue(app.list.rows.isEmpty)
         app.togglePull()

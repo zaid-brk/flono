@@ -15,6 +15,8 @@ struct Row {
     var fact: Fact?
     /// The note does not have every word.
     var isClosest = false
+    var screenshot: Screenshot?
+    var remembered = false
     var answer: String? { fact.flatMap { $0.isAnswer ? $0.value : nil } }
 }
 
