@@ -156,7 +156,7 @@ final class Store {
         try execute("PRAGMA user_version") { version = Int(sqlite3_column_int($0, 0)) }
         if version == 0, (try? execute("VACUUM")) != nil, (try? execute("PRAGMA user_version = 1")) != nil { version = 1 }
         // Notes must open even if the index cannot be built. Search then looks through the notes themselves.
-        hasIndex = version > 2 || (version > 0 && (try? buildIndex()) != nil)
+        hasIndex = version > 3 || (version > 0 && (try? buildIndex()) != nil)
         // The triggers of an older index that cannot be replaced would make every save fail.
         if !hasIndex, version > 1 { try? transaction { try disconnectIndex() } }
     }
@@ -207,19 +207,21 @@ final class Store {
     /// The words of saved notes. Triggers keep it in step with every write, in the same transaction, so a
     /// deleted note leaves it, a restored one returns, and a build from before the index cannot make it stale.
     /// Its rows share row numbers with the notes. VACUUM can change those, so never run it after this.
+    /// SQLite stops at JSON it cannot read, so one such note would block the index and saves of the others.
     private func buildIndex() throws {
         func words(_ row: String) -> String {
             """
             SELECT \(row)rowid, \(row)id, json_extract(CAST(\(row)document AS TEXT), '$.title'),
                 json_extract(CAST(\(row)document AS TEXT), '$.text'),
                 (SELECT group_concat(seen.words, char(10)) FROM json_each(CAST(\(row)document AS TEXT), '$.images') AS image
-                    JOIN seen ON seen.id = json_extract(image.value, '$.id'))
+                    JOIN seen ON seen.id = CASE WHEN image.type = 'object' THEN json_extract(image.value, '$.id') END)
             """
         }
         func listed(_ row: String) -> String {
             """
-            WHERE json_extract(CAST(\(row)document AS TEXT), '$.saved')
-                AND json_extract(CAST(\(row)document AS TEXT), '$.deleted') IS NULL
+            WHERE CASE WHEN json_valid(CAST(\(row)document AS TEXT))
+                THEN json_extract(CAST(\(row)document AS TEXT), '$.saved')
+                    AND json_extract(CAST(\(row)document AS TEXT), '$.deleted') IS NULL END
             """
         }
         try transaction {
@@ -258,7 +260,7 @@ final class Store {
                         AND instr(document, new.id) > 0;
                 END
                 """)
-            try execute("PRAGMA user_version = 3")
+            try execute("PRAGMA user_version = 4")
         }
     }
 
@@ -355,21 +357,22 @@ final class Store {
 
     func load() throws -> [Note] {
         try queue.sync {
-            try notes("SELECT document FROM notes").sorted { $0.modified > $1.modified }
+            skipped = []
+            return try notes().sorted { $0.modified > $1.modified }
         }
     }
 
     /// Every reminder that counts. Only notes with one are decoded, as this runs after each change.
     func due() throws -> [Due] {
         try queue.sync {
-            try notes("SELECT document FROM notes WHERE instr(document, CAST('\"reminders\":' AS BLOB)) > 0").flatMap(\.due)
+            try notes("WHERE instr(document, CAST('\"reminders\":' AS BLOB)) > 0").flatMap(\.due)
         }
     }
 
     /// Brings repeating reminders up to now in notes that are not open. An open note does this itself.
     func settle(except open: Set<UUID>) throws {
         try queue.sync {
-            for old in try notes("SELECT document FROM notes WHERE instr(document, CAST('\"repeats\":' AS BLOB)) > 0")
+            for old in try notes("WHERE instr(document, CAST('\"repeats\":' AS BLOB)) > 0")
             where !open.contains(old.id) {
                 var note = old
                 note.settle()
@@ -379,12 +382,18 @@ final class Store {
     }
 
     private func write(_ note: Note) throws {
+        let old = try? notes("WHERE id = ?", note.id).first
+        // Read-only, so that saving does not take this for a damaged index.
+        guard !skipped.contains(note.id.uuidString) else {
+            throw StorageError(message: "The saved copy of this note could not be read, so nothing was saved over it.",
+                               code: SQLITE_READONLY)
+        }
         if !note.saved && note.text.isEmpty && note.title.isEmpty && note.images.isEmpty && note.ink.isEmpty && note.meetings.isEmpty {
             // Drafts have no versions, so damage there must not keep one from closing.
             try execute("DELETE FROM notes WHERE id = ?", note: note)
         } else {
             // Damage to the history must not stop new typing from being saved.
-            try? keepVersion(before: note)
+            if let old { try? keep(old, before: note) }
             try execute("INSERT OR REPLACE INTO notes VALUES (?, ?)", note: note,
                         data: JSONEncoder().encode(note))
         }
@@ -398,14 +407,25 @@ final class Store {
 
     // MARK: Earlier versions
 
-    private func notes(_ sql: String, _ id: UUID? = nil) throws -> [Note] {
+    /// Leaves out notes that cannot be decoded and remembers them. They stay in the file as they are.
+    private func notes(_ filter: String = "", _ id: UUID? = nil) throws -> [Note] {
         var notes = [Note]()
-        try execute(sql, key: id) { stmt in
-            guard let bytes = sqlite3_column_blob(stmt, 0) else { throw self.failure }
-            notes.append(try JSONDecoder().decode(Note.self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))))
+        try execute("SELECT document, id FROM notes " + filter, key: id) { stmt in
+            let bytes = sqlite3_column_blob(stmt, 0)
+            // An empty document has no bytes either.
+            if bytes == nil, sqlite3_errcode(self.db) == SQLITE_NOMEM { throw self.failure }
+            let data = bytes.map { Data(bytes: $0, count: Int(sqlite3_column_bytes(stmt, 0))) } ?? Data()
+            if let note = try? JSONDecoder().decode(Note.self, from: data) { notes.append(note) }
+            else { self.skipped.insert(sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? "") }
         }
         return notes
     }
+
+    /// Only the store queue uses this.
+    private var skipped = Set<String>()
+
+    /// The IDs of notes that could not be decoded, complete after a load.
+    var unreadable: Set<String> { queue.sync { skipped } }
 
     /// What was kept of a note, latest first. Leaves out versions that cannot be read.
     private func history(_ id: UUID, latest: Bool = false) throws -> [Note] {
@@ -419,9 +439,8 @@ final class Store {
     }
 
     /// Typing again after a minute's pause starts a new version, and so do ten minutes without one.
-    private func keepVersion(before note: Note) throws {
-        guard let old = try notes("SELECT document FROM notes WHERE id = ?", note.id).first,
-              old.saved, !old.reads(like: note) else { return }
+    private func keep(_ old: Note, before note: Note) throws {
+        guard old.saved, !old.reads(like: note) else { return }
         let last = try history(note.id, latest: true).first
         guard note.modified.timeIntervalSince(old.modified) >= 60
             || last.map({ note.modified.timeIntervalSince($0.modified) >= 600 }) ?? true else { return }
@@ -441,7 +460,7 @@ final class Store {
     /// Puts an old version back as a new edit. What the note holds now becomes a version itself.
     func restore(_ version: Note) throws -> Note? {
         try queue.sync {
-            guard var note = try notes("SELECT document FROM notes WHERE id = ?", version.id).first else { return nil }
+            guard var note = try notes("WHERE id = ?", version.id).first else { return nil }
             try saving {
                 try keep(note, unlessIn: history(note.id))
                 (note.title, note.text, note.format) = (version.title, version.text, version.format)
@@ -486,7 +505,8 @@ final class Store {
     }
 
     /// Copies the whole library, once a day unless asked for now. The copy gets its name only after it was
-    /// opened and checked, and only then do backups older than 30 days go.
+    /// opened and checked, and only then do backups older than 30 days go. They stay while a note cannot be read,
+    /// as an old one may be the last to have it whole.
     func backUp(always: Bool = false, now: Date = .now) throws {
         try backupQueue.sync { try copyLibrary(always, now) }
     }
@@ -503,13 +523,15 @@ final class Store {
         // No write can run meanwhile, and nothing else opens this file, so a plain copy is consistent.
         // On the Mac's own disk the copy shares its storage with the original until either changes.
         try queue.sync { try files.copyItem(at: url, to: part) }
+        let unreadable: Int
         do {
-            try Store(url: part).check()
+            unreadable = try Store(url: part).check()
             try files.moveItem(at: part, to: backups.appending(path: Self.stamp.string(from: now) + ".sqlite"))
         } catch {
             clear(part)
             throw error
         }
+        guard unreadable == 0 else { return }
         for old in listBackups() where now.timeIntervalSince(old.date) > Double(Note.daysKept) * 86400 {
             try? files.removeItem(at: old.url)
         }
@@ -604,7 +626,8 @@ final class Store {
     }
 
     /// Reads everything once. The search index is left out, since it can be built again.
-    func check() throws {
+    /// Notes that cannot be decoded are no damage to the file, so they are only counted.
+    @discardableResult func check() throws -> Int {
         _ = try load()
         _ = try bookmarks()
         try queue.sync {
@@ -616,6 +639,7 @@ final class Store {
                 guard result == "ok" else { throw StorageError(message: "The notes file is damaged.") }
             }
         }
+        return unreadable.count
     }
 
     /// A checked copy of a backup next to the library, ready to take its place.
@@ -644,7 +668,7 @@ final class Store {
 
     func savedNote(_ id: UUID) throws -> Note? {
         try queue.sync {
-            try notes("SELECT document FROM notes WHERE id = ?", id).first { $0.saved && $0.deleted == nil }
+            try notes("WHERE id = ?", id).first { $0.saved && $0.deleted == nil }
         }
     }
 
@@ -739,7 +763,7 @@ extension Store {
                 result = try JSONDecoder().decode([Bookmark].self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0))))
             }
             if let result { return result }
-            let used = Set(try notes("SELECT document FROM notes").compactMap(\.bookmarkID))
+            let used = Set(try notes().compactMap(\.bookmarkID))
             return Accent.allCases.compactMap(Bookmark.legacy).filter { used.contains($0.id) }
         }
     }
@@ -749,7 +773,7 @@ extension Store {
             try saving {
                 try transaction {
                     try execute("INSERT OR REPLACE INTO bookmarks VALUES (?, ?)", text: "library", data: JSONEncoder().encode(values))
-                    for var note in try notes("SELECT document FROM notes") {
+                    for var note in try notes() {
                         guard let item = values.first(where: { $0.id == note.bookmarkID }), item.accent != note.accent else { continue }
                         note.accent = item.accent
                         try write(note)
