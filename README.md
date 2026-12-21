@@ -38,7 +38,7 @@ Press Option + Command + K and ask for a fact like `flight confirmation`. Flono 
 
 ## Pull settings
 
-- Turn on Direct Paste in Pull from the menu bar to insert the selected answer with Return. It needs Accessibility. If the original field is unavailable, use Command-C. Chrome uses a temporary clipboard value and restores the previous contents unless you copied something else. Escape cancels.
+- Turn on Direct Paste in Pull from the menu bar to insert the selected answer with Return. It needs Accessibility. If the original field is unavailable, use Command-C. Chrome, Brave, Edge and Arc use a temporary clipboard value, and Flono restores the previous contents unless you copied something else. Escape cancels.
 - Choose a screenshots folder in Pull or skip setup. The Screenshots menu shows progress and lets you pause, rescan or disconnect. Flono checks PNG, JPEG and HEIC images directly in the chosen folder every ten seconds. It stores filenames, dates, recognized text and text positions locally in ScreenshotIndex.json, outside note backups. Disconnect removes this index and related phrases, leaving the images alone.
 - Select a result and choose Remember this answer. Enter the phrase you want to use. Choose Edit remembered phrase to rename it or forget it. To replace it, remember another result under that phrase and confirm. Add an answer creates an editable note. PullAnswers.json stores phrases and source references alongside the library. These files are local and unencrypted.
 
