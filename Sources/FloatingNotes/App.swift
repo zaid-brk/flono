@@ -267,7 +267,9 @@ final class App: NSObject, NSApplicationDelegate {
             do {
                 let drafts = try store.load().filter { !$0.saved && $0.deleted == nil }
                 started = true
-                for note in drafts.reversed() { open(note) }
+                // Reopening a draft already in the library would pop its editor out.
+                let openIDs = Set(panels.map { $0.note.id })
+                for note in drafts.reversed() where !openIDs.contains(note.id) { open(note) }
             } catch { show(error); return false }
         }
 

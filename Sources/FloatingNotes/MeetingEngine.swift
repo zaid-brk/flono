@@ -31,11 +31,10 @@ final class MeetingEngine {
     private var recorder: MeetingAudioRecorder?
     private var microphone: AVAudioEngine?
     private var stream: SCStream?
-    private var startedAt: Date?
     var liveAvailable: Bool { liveTask != nil }
     private var liveTask: Task<Void, Never>?
 
-    var elapsed: TimeInterval { startedAt.map { Date().timeIntervalSince($0) } ?? 0 }
+    var elapsed: TimeInterval { recorder?.elapsed ?? 0 }
 
     func start(url: URL, input: Input, live: Bool, onText: @escaping (String) -> Void) async throws {
         guard recorder == nil else { throw MeetingEngineError.alreadyRecording }
@@ -87,7 +86,6 @@ final class MeetingEngine {
                 engine.prepare()
                 try engine.start()
             }
-            startedAt = Date()
         } catch {
             try? await stop()
             throw error
@@ -105,7 +103,6 @@ final class MeetingEngine {
         }
         stream = nil
         self.recorder = nil
-        startedAt = nil
         liveTask?.cancel()
         liveTask = nil
         try recorder.finish()

@@ -101,6 +101,30 @@ final class LibraryIntegrationTests: XCTestCase {
         XCTAssertEqual(meeting.marks, [.init(offset: 3, seconds: 30)])
     }
 
+    @MainActor func testFirstToggleLeavesAutosavedLibraryDraftInPlace() throws {
+        _ = NSApplication.shared
+        let app = App()
+        let suite = UUID().uuidString
+        app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            app.library?.performClose(nil)
+            app.panels.forEach { $0.orderOut(nil) }
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        app.store = try Store(url: root.appending(path: "notes.sqlite"))
+        app.showLibrary()
+        app.library?.onNew?(nil)
+        let draft = try XCTUnwrap(app.embedded)
+        draft.editor.insertText("Library draft", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertTrue(draft.flush())
+        XCTAssertFalse(draft.note.saved)
+        app.toggle()
+        XCTAssertTrue(app.embedded === draft)
+        XCTAssertTrue(draft.editor.window === app.library)
+        XCTAssertEqual(draft.editor.string, "Library draft")
+        XCTAssertEqual(app.panels.filter { $0.isVisible }.map { $0.editor.string }, [""])
+    }
+
     @MainActor func testDoubleControlKeepsFloatingGroupSeparateFromLibrary() async throws {
         _ = NSApplication.shared
         let app = App()

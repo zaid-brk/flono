@@ -53,9 +53,13 @@ final class MeetingAudioTests: XCTestCase {
         input.frameLength = input.frameCapacity
         let data = try XCTUnwrap(input.floatChannelData?.pointee)
         for index in 0..<Int(input.frameLength) { data[index] = 0.25 }
+        XCTAssertEqual(recorder.elapsed, 0)
+        let firstPacket = MeetingAudioRecorder.now - 2
         recorder.queue.sync {
-            recorder.append(input, at: MeetingAudioRecorder.now, microphone: true)
+            recorder.append(input, at: firstPacket, microphone: true)
         }
+        XCTAssertGreaterThanOrEqual(recorder.elapsed, 2)
+        XCTAssertLessThanOrEqual(recorder.elapsed, MeetingAudioRecorder.now - firstPacket + 0.01)
         try recorder.finish()
         let audio = try AVAudioFile(forReading: url)
         XCTAssertEqual(audio.processingFormat.sampleRate, 16000)

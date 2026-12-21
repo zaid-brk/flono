@@ -11,6 +11,11 @@ final class MeetingAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private let liveContinuation: AsyncStream<AVAudioPCMBuffer>.Continuation
     private let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
     private var origin: TimeInterval?
+    // Line marks and mixed samples share the first audio packet as time zero.
+    var elapsed: TimeInterval {
+        queue.sync { origin.map { max(0, Self.now - $0) } ?? 0 }
+    }
+
     private let live: Bool
     private var file: AVAudioFile?
     private var failure: Error?
