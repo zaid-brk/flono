@@ -89,10 +89,6 @@ extension App {
 
     @discardableResult private func leaveEditor() -> Bool {
         guard let panel = embedded else { return true }
-        if meetings.active === panel {
-            popOut()
-            return true
-        }
         guard panel.flush(save: true) else { return false }
         detachEditor()
         panel.close()

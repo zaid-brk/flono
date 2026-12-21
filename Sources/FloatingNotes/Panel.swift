@@ -26,8 +26,6 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     private var offered: Bookmark?
     private let suggestion = NSButton()
     private let dismiss = NSButton()
-    let recordButton = NSButton()
-    var recording: Meeting?
     enum CloseChoice { case save, discard, cancel }
     var askBeforeClosing: () -> CloseChoice = {
         let alert = NSAlert()
@@ -216,19 +214,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         editor.changeMarks = { [weak self] range, delta, text in
             guard let self else { return }
             for i in self.note.meetings.indices where !self.note.meetings[i].marks.isEmpty {
-                self.note.meetings[i].track(range, delta: delta, text: text, at: nil)
-            }
-            if self.recording != nil {
-                self.recording?.track(range, delta: delta, text: text, at: self.owner?.meetings.engine.elapsed)
-            }
-        }
-        editor.playLine = { [weak self] range in
-            guard let self else { return }
-            for meeting in self.note.meetings.reversed() {
-                if let mark = meeting.marks.first(where: { NSLocationInRange($0.offset, range) }) {
-                    self.owner?.meetings.play(meeting, in: self, at: mark.seconds)
-                    return
-                }
+                self.note.meetings[i].track(range, delta: delta, text: text)
             }
         }
 
@@ -272,7 +258,6 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         page.alphaValue = on ? 0 : 1
         stripLabel.alphaValue = on ? 1 : 0
         stripDue.alphaValue = on ? 1 : 0
-        recordButton.isHidden = on
         if on { hideSuggestion() }
         closeButton.isHidden = on
         listButton.isHidden = on
@@ -404,7 +389,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     private func placeBell() {
         bell.sizeToFit()
         bell.frame = CGRect(x: 44, y: surface.bounds.height - 36,
-                            width: max(0, min(bell.frame.width, recordButton.frame.minX - 48)), height: 24)
+                            width: max(0, min(bell.frame.width, listButton.frame.minX - 48)), height: 24)
     }
 
     func windowDidResize(_ notification: Notification) { placeBell() }
@@ -456,7 +441,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     }
 
     @objc func chooseVersion(_ sender: NSMenuItem) {
-        guard canLeave(), let version = sender.representedObject as? Note, flush() else { return }
+        guard let version = sender.representedObject as? Note, flush() else { return }
         restore?(version)
     }
 
@@ -484,7 +469,6 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
     /// Archiving puts the note away. Unarchiving leaves it open.
     @objc func toggleArchived() {
-        guard canLeave() else { return }
         if file({ $0.archived.toggle() }), note.archived { close() }
     }
 
@@ -757,7 +741,6 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard canLeave() else { return false }
         if note.saved { return flush() }
         if current.isBlank { return flush(discard: true) }
         switch askBeforeClosing() {
@@ -768,12 +751,11 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     }
 
     @objc func saveAndExit() {
-        if canLeave(), flush(save: true) { close() }
+        if flush(save: true) { close() }
     }
 
     /// Moves the note to Recently Deleted. If that cannot be written the note stays open.
     @objc func deleteNote() {
-        guard canLeave() else { return }
         if !note.saved && current.isBlank { return requestClose() }
         snapshot()
         var value = note
@@ -929,13 +911,6 @@ extension Panel {
     }
 
     private func setupTools() {
-        recordButton.frame = CGRect(x: listButton.frame.minX - 24, y: listButton.frame.minY, width: 22, height: 24)
-        recordButton.target = self
-        recordButton.action = #selector(openRecordings)
-        recordButton.isBordered = false
-        recordButton.autoresizingMask = [.minXMargin, .minYMargin]
-        surface.addSubview(recordButton)
-        updateRecordingIcon()
         for button in [suggestion, dismiss] {
             button.isHidden = true
             button.target = self
@@ -949,30 +924,6 @@ extension Panel {
         dismiss.action = #selector(rejectSuggestion)
         dismiss.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Dismiss bookmark suggestion")
         dismiss.autoresizingMask = [.minXMargin, .minYMargin]
-    }
-
-    func updateRecordingIcon() {
-        let running = recording != nil
-        let symbol = running ? "stop.circle.fill" : note.meetings.isEmpty ? "mic" : "waveform.circle"
-        let label = running ? "Stop recording" : "Meeting recordings"
-        recordButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-        recordButton.contentTintColor = running ? .systemRed : .secondaryLabelColor
-        recordButton.toolTip = label
-    }
-
-    @objc private func openRecordings() { owner?.meetings.open(self) }
-    func canLeave() -> Bool { owner?.meetings.canLeave(self) ?? true }
-
-    func saveMeeting(_ meeting: Meeting) -> Bool {
-        if let i = note.meetings.firstIndex(where: { $0.id == meeting.id }) {
-            note.meetings[i].transcript = meeting.transcript
-            note.meetings[i].summary = meeting.summary
-        } else {
-            note.meetings.append(meeting)
-            note.modified = .now
-        }
-        updateRecordingIcon()
-        return flush(save: true)
     }
 
     func syncBookmark() {
@@ -1013,8 +964,8 @@ extension Panel {
             guard !Task.isCancelled, let result, self.bell.isHidden, !self.note.collapsed else { return }
             self.offered = result
             self.suggestion.title = "Add to " + result.name + "?"
-            self.suggestion.frame = CGRect(x: 44, y: self.recordButton.frame.minY, width: max(20, self.recordButton.frame.minX - 70), height: 24)
-            self.dismiss.frame = CGRect(x: self.recordButton.frame.minX - 26, y: self.recordButton.frame.minY, width: 22, height: 24)
+            self.suggestion.frame = CGRect(x: 44, y: self.listButton.frame.minY, width: max(20, self.listButton.frame.minX - 70), height: 24)
+            self.dismiss.frame = CGRect(x: self.listButton.frame.minX - 26, y: self.listButton.frame.minY, width: 22, height: 24)
             self.suggestion.isHidden = false
             self.dismiss.isHidden = false
             try? await Task.sleep(for: .seconds(8))

@@ -16,19 +16,11 @@ Choose Background Tint in the menu bar to pick the default color from a grid of 
 
 ## Library and bookmarks
 
-Choose Open Library in the menu bar. Double Control still hides and restores the floating notes while the library stays open. Opening the library leaves those notes in place until you select one from the list. Use the three buttons at the top to show or hide the bookmark tree, notes list and editor. Command-F searches notes, transcripts and summaries. Command-N creates a note in the selected bookmark. Pop Out Note moves the same editor into a floating window. Reopening it in the library moves it back, including unsaved edits.
+Choose Open Library in the menu bar. Double Control still hides and restores the floating notes while the library stays open. Opening the library leaves those notes in place until you select one from the list. Use the three buttons at the top to show or hide the bookmark tree, notes list and editor. Command-F searches notes. Command-N creates a note in the selected bookmark. Pop Out Note moves the same editor into a floating window. Reopening it in the library moves it back, including unsaved edits.
 
 Click the ribbon to file the note under one bookmark or choose Unassigned. Use the plus button to create a bookmark. Right-click a bookmark to rename, recolor, move it or create a child. Old non-lime ribbons become named groups. Old lime notes and new unfiled notes stay unassigned. The old color filter still matches ribbon colors, including colors shared by several bookmarks.
 
 After a two-second typing pause, similar saved examples may produce a bookmark suggestion. Click to accept, wait for it to fade, or dismiss it to suppress further suggestions for this note.
-
-## Meeting recordings
-
-Click the microphone and choose Record Meeting. Get permission from participants first. Choose the microphone, other Mac apps or both. Live English transcription is optional. Stop from the note or the menu bar. Click the waveform for past recordings and additional sessions. Clicking a line typed during a recording jumps to its timestamp. Use the player's marked times or seek bar to change position.
-
-Local English speech recognition requires an available on-device speech model and permissions. Flono requests a transcript after recording and generates a draft summary, decisions and action items when Apple Intelligence is available on macOS 26 or later. Long meetings are summarized in sections. Check the transcript and recording before relying on generated content. Retry Processing is available if processing failed or was interrupted. The speech requests require on-device recognition and there is no cloud fallback.
-
-Audio is uncompressed and uses about 230 MB per hour. Recordings, transcripts and summaries are local and unencrypted. They are included in the notes database and daily backups. Deleting the note moves it to Recently Deleted. Older backups can persist for 30 days. If saving fails, check the reported recovery file.
 
 ## Quick Capture
 

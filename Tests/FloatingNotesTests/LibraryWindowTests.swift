@@ -7,7 +7,7 @@ final class LibraryWindowTests: XCTestCase {
         [view] + view.subviews.flatMap { descendants(of: $0) }
     }
 
-    @MainActor func testBookmarkScopeAndTranscriptSearch() throws {
+    @MainActor func testBookmarkScopeAndSearch() throws {
         _ = NSApplication.shared
         let window = LibraryWindow()
         defer { window.close() }
@@ -16,8 +16,7 @@ final class LibraryWindowTests: XCTestCase {
         let other = Bookmark(name: "Work", accent: .mint)
         var note = Note()
         note.bookmarkID = child.id
-        note.text = "Meeting notes"
-        note.meetings = [Meeting(transcript: "Discussed distributed storage")]
+        note.text = "Discussed distributed storage"
         var unrelated = Note()
         unrelated.bookmarkID = other.id
         unrelated.text = "Distributed storage"

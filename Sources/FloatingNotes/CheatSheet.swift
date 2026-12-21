@@ -42,14 +42,11 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
             ("\u{2318}Delete, outside the text", "Delete note"),
             ("Click the bookmark", "Choose a bookmark"),
         ]),
-        ("Library and meetings", [
+        ("Library", [
             ("Menu bar", "Open Library"),
             ("⌘N in the library", "New note in this bookmark"),
-            ("⌘F in the library", "Search notes and transcripts"),
+            ("⌘F in the library", "Search notes"),
             ("Click the ribbon", "Choose or manage bookmarks"),
-            ("Click the microphone", "Record a meeting"),
-            ("Click the waveform", "Play a recording"),
-            ("Click a recorded line", "Play from that moment"),
         ]),
         ("All Notes", [
             ("\u{2318}K", "Open the list"),

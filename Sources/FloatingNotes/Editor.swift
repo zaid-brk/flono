@@ -284,7 +284,6 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     /// What has changed since the last styling. Styling during an edit would move the cursor to the end of the line.
     private var dirty: NSRange?
     var changeMarks: ((NSRange, Int, NSString) -> Void)?
-    var playLine: ((NSRange) -> Void)?
 
     func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
                      range: NSRange, changeInLength delta: Int) {
@@ -442,11 +441,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if let line = boxLine(event) { check([line]); return }
-        super.mouseDown(with: event)
-        if event.clickCount == 1, selectedRange().length == 0, storage.length > 0 {
-            playLine?(line(at: min(selectedRange().location, storage.length)))
-        }
+        if let line = boxLine(event) { check([line]) } else { super.mouseDown(with: event) }
     }
 
     override func mouseMoved(with event: NSEvent) {
