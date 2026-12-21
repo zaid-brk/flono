@@ -62,26 +62,11 @@ extension App {
             ("Office hours", "Bring the marked-up practice exam.", school)]
         do {
             for (i, example) in examples.enumerated() {
-                var note = Note(text: example.1, saved: true, modified: Date().addingTimeInterval(-Double(i * 86400)),
+                let note = Note(text: example.1, saved: true, modified: Date().addingTimeInterval(-Double(i * 86400)),
                                 title: example.0, accent: example.2.accent, bookmarkID: example.2.id)
-                if i == 1 {
-                    let recording = Meeting(duration: 5, transcript: "Let's run the first demo on Thursday. I'll book the room.",
-                                            summary: "Decisions\nFirst demo on Thursday.\n\nAction items\nBook the room.",
-                                            marks: [.init(offset: 0, seconds: 1)])
-                    note.meetings = [recording]
-                    let url = store.url.deletingLastPathComponent().appending(path: "fixture.caf")
-                    let recorder = try MeetingAudioRecorder(url: url)
-                    recorder.mix(Array(repeating: 0, count: 80000), at: 0)
-                    try recorder.finish()
-                    try store.importAudio(recording.id, from: url)
-                }
                 try store.flush(note)
             }
             showLibrary()
-            if CommandLine.arguments.contains("--preview-player"), let lab = try savedNotes().first(where: { !$0.meetings.isEmpty }) {
-                library?.onSelect?(lab.id)
-                if let panel = embedded { self.meetings.play(lab.meetings[0], in: panel) }
-            }
         } catch { show(error) }
     }
 }

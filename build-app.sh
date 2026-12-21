@@ -40,9 +40,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key><string>0.1</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSUIElement</key><true/>
-    <key>NSMicrophoneUsageDescription</key><string>Flono records your microphone for meeting notes you choose to capture.</string>
-    <key>NSSpeechRecognitionUsageDescription</key><string>Flono transcribes your meeting recordings on this Mac.</string>
-    <key>NSAudioCaptureUsageDescription</key><string>Flono records computer audio for meeting notes you choose to capture.</string>
     $qa
     <key>NSServices</key>
     <array><dict>

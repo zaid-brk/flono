@@ -37,7 +37,6 @@ final class App: NSObject, NSApplicationDelegate {
     weak var embedded: Panel?
     var libraryRefresh: Timer?
     var bookmarks = [Bookmark]()
-    lazy var meetings = MeetingController(app: self)
     weak var lastFocused: Panel?
     let list = NotesList()
     private let reader = Reader()
@@ -750,7 +749,6 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     @objc func chooseBackup(_ sender: NSMenuItem) {
-        guard meetings.canReplaceLibrary() else { return }
         guard let url = sender.representedObject as? URL,
               let date = store.listBackups().first(where: { $0.url == url })?.date,
               confirmRestore(date) else { return }
@@ -774,7 +772,6 @@ final class App: NSObject, NSApplicationDelegate {
             captureToast.dismiss()
             detachEditor()
             self.library?.close()
-            meetings.player.stopPlayback()
             panels.forEach { $0.close() }
             NSApp.unhideWithoutActivation()
             // Opens the drafts of the restored library, as after a launch.
@@ -812,10 +809,8 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard meetings.canReplaceLibrary() else { return .terminateCancel }
         if let frame = lastFocused?.fullFrame ?? panels.last?.fullFrame { previous = frame }
         guard panels.allSatisfy({ $0.flush() }) else { return .terminateCancel }
-        meetings.player.stopPlayback()
         cleanSmokeFixture()
         guard let alerts, let store, let due = try? store.due() else { return .terminateNow }
         // A reminder set just now must reach macOS first. An unanswered permission question must not block quitting.
@@ -840,7 +835,6 @@ extension App: NSMenuDelegate {
         _ = item(panels.contains(where: { $0.isVisible }) ? "Hide Notes" : "Show Notes", #selector(toggle))
         _ = item("New Note", #selector(newNote), key: "n")
         _ = item("Open Library", #selector(showLibrary))
-        if meetings.active != nil { _ = item("Stop Recording", #selector(stopMeeting)) }
         _ = item("Quick Capture", #selector(quickCapture))
         let current = panels.first(where: { $0.isKeyWindow }) ?? lastFocused
         if let current, current.isVisible, panels.contains(current) {

@@ -254,8 +254,8 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
         notesHeading.lineBreakMode = .byTruncatingTail
         notesHeading.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let controls = header([notesHeading, add], in: notesPane)
-        search.placeholderString = "Search notes and transcripts"
-        search.setAccessibilityLabel("Search notes and transcripts")
+        search.placeholderString = "Search notes"
+        search.setAccessibilityLabel("Search notes")
         search.delegate = self
         search.translatesAutoresizingMaskIntoConstraints = false
         notesPane.addSubview(search)
@@ -382,7 +382,7 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
         let scoped = allNotes.filter { note in
             note.deleted == nil && (selectedBookmarkID == nil || note.bookmarkID.map { scope.contains($0) } == true)
         }
-        visibleNotes = matching(scoped, search.stringValue, { $0.meetingText }).sorted { first, second in
+        visibleNotes = matching(scoped, search.stringValue).sorted { first, second in
             if first.pinned != second.pinned { return first.pinned }
             return first.modified > second.modified
         }
@@ -483,8 +483,7 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
         let date = NSTextField(labelWithString: note.modified.formatted(date: .abbreviated, time: .shortened))
         date.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
         date.textColor = .secondaryLabelColor
-        let source = note.text.isEmpty ? note.meetingText : note.text
-        let preview = source.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let preview = note.text.split(whereSeparator: \.isNewline).joined(separator: " ")
         let summary = NSTextField(labelWithString: String(preview.prefix(160)))
         summary.font = .systemFont(ofSize: 12)
         summary.textColor = .secondaryLabelColor

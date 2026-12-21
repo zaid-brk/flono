@@ -44,61 +44,54 @@ final class LibraryIntegrationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: out), bytes)
     }
 
-    @MainActor func testPlaybackSwitchesRecordingsAndSeeksFromNoteLines() async throws {
+    func testTimestampFollowsEdits() {
+        var meeting = Meeting(marks: [.init(offset: 0, seconds: 12), .init(offset: 5, seconds: 30)])
+        meeting.track(NSRange(location: 0, length: 3), delta: 3, text: "hi\nExam\nTue")
+        XCTAssertEqual(meeting.marks.map(\.offset), [3, 8])
+        meeting.track(NSRange(location: 3, length: 0), delta: -5, text: "hi\nTue")
+        XCTAssertEqual(meeting.marks, [.init(offset: 3, seconds: 30)])
+    }
+
+    @MainActor func testOldMeetingSurvivesEditingSavingAndBackup() throws {
         _ = NSApplication.shared
         let app = App()
         let suite = UUID().uuidString
         app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        let player = app.meetings.player
         defer {
-            player.close()
             app.panels.forEach { $0.orderOut(nil) }
             UserDefaults.standard.removePersistentDomain(forName: suite)
         }
-        app.store = try Store(url: root.appending(path: "notes.sqlite"))
-        let first = Meeting(duration: 6, marks: [.init(offset: 0, seconds: 2)])
-        let second = Meeting(duration: 9, marks: [.init(offset: 4, seconds: 4)])
-        for meeting in [first, second] {
-            let url = root.appending(path: meeting.id.uuidString + ".caf")
-            let recorder = try MeetingAudioRecorder(url: url)
-            recorder.mix([0], at: Int(meeting.duration * 16000) - 1)
-            try recorder.finish()
-            try app.store.importAudio(meeting.id, from: url)
-        }
-        let note = Note(text: "One\nTwo", saved: true, meetings: [first, second])
+        let library = root.appending(path: "notes.sqlite")
+        app.store = try Store(url: library)
+        let meeting = Meeting(duration: 9, transcript: "Camera calibration", summary: "Use the grid",
+                              marks: [.init(offset: 0, seconds: 2), .init(offset: 4, seconds: 5)])
+        let input = root.appending(path: "input.caf")
+        let bytes = Data(repeating: 123, count: 1_100_000) + Data([0, 12, 99])
+        try bytes.write(to: input)
+        try app.store.importAudio(meeting.id, from: input)
+        let note = Note(text: "One\nTwo", saved: true, meetings: [meeting])
         try app.store.flush(note)
-        app.open(note)
-        let panel = try XCTUnwrap(app.panels.first)
-        func slider(in view: NSView) -> NSSlider? {
-            if let slider = view as? NSSlider { return slider }
-            return view.subviews.compactMap { slider(in: $0) }.first
-        }
-        let seek = try XCTUnwrap(slider(in: XCTUnwrap(player.contentView)))
-        for meeting in [second, first] {
-            let mark = try XCTUnwrap(meeting.marks.first)
-            panel.editor.playLine?(NSRange(location: mark.offset, length: 3))
-            for _ in 0..<60 {
-                if seek.isEnabled && seek.doubleValue > mark.seconds + 0.05 { break }
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            XCTAssertTrue(player.isVisible)
-            XCTAssertEqual(seek.maxValue, meeting.duration, accuracy: 0.01)
-            XCTAssertGreaterThan(seek.doubleValue, mark.seconds)
-            XCTAssertLessThan(seek.doubleValue, mark.seconds + 1.5)
-        }
-        player.close()
-        XCTAssertFalse(seek.isEnabled)
-    }
 
-    func testTimestampFollowsEdits() {
-        var meeting = Meeting()
-        meeting.track(NSRange(location: 0, length: 4), delta: 4, text: "Exam", at: 12)
-        meeting.track(NSRange(location: 4, length: 4), delta: 4, text: "Exam\nTue", at: 30)
-        XCTAssertEqual(meeting.marks.map(\.seconds), [12, 30])
-        meeting.track(NSRange(location: 0, length: 3), delta: 3, text: "hi\nExam\nTue", at: nil)
-        XCTAssertEqual(meeting.marks.map(\.offset), [3, 8])
-        meeting.track(NSRange(location: 3, length: 0), delta: -5, text: "hi\nTue", at: nil)
-        XCTAssertEqual(meeting.marks, [.init(offset: 3, seconds: 30)])
+        app.store = try Store(url: library)
+        app.open(try XCTUnwrap(app.store.savedNote(note.id)))
+        let panel = try XCTUnwrap(app.panels.first)
+        panel.editor.insertText("New\n", replacementRange: NSRange(location: 0, length: 0))
+        panel.saveAndExit()
+        try app.store.backUp()
+
+        // Only the time marks move, along with their lines.
+        var expected = meeting
+        expected.marks = [.init(offset: 4, seconds: 2), .init(offset: 8, seconds: 5)]
+        let backup = try XCTUnwrap(app.store.listBackups().first).url
+        for (i, url) in [library, backup].enumerated() {
+            let copy = try Store(url: url)
+            let kept = try XCTUnwrap(copy.savedNote(note.id))
+            XCTAssertEqual(kept.text, "New\nOne\nTwo")
+            XCTAssertEqual(kept.meetings, [expected])
+            let out = root.appending(path: "out\(i)")
+            try copy.exportAudio(meeting.id, to: out)
+            XCTAssertEqual(try Data(contentsOf: out), bytes)
+        }
     }
 
     @MainActor func testFirstToggleLeavesAutosavedLibraryDraftInPlace() throws {
