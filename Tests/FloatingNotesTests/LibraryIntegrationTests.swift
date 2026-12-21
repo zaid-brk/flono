@@ -206,6 +206,92 @@ final class LibraryIntegrationTests: XCTestCase {
         XCTAssertEqual(try app.store.bookmarks(), [course])
     }
 
+    @MainActor private func openLibrary(_ notes: [Note], _ bookmarks: [Bookmark] = []) throws -> App {
+        _ = NSApplication.shared
+        let app = App(), suite = UUID().uuidString
+        app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { @MainActor in
+            app.library?.performClose(nil)
+            app.panels.forEach { $0.orderOut(nil) }
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        app.store = try Store(url: root.appending(path: "notes.sqlite"))
+        app.saveBookmarks(bookmarks)
+        try app.store.flush(notes)
+        app.showLibrary()
+        return app
+    }
+
+    @MainActor private func find(_ query: String, _ app: App) throws -> [String] {
+        let library = try XCTUnwrap(app.library)
+        library.search.stringValue = query
+        library.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: library.search))
+        return library.visibleNotes.map(\.heading)
+    }
+
+    @MainActor func testLibraryFindsWordsInImagesAndTypos() async throws {
+        let picture = Placed(id: UUID(), frame: CGRect(x: 0, y: 0, width: 100, height: 50))
+        let app = try openLibrary([Note(text: "flights", saved: true, title: "Trip", images: [picture]),
+                                   Note(text: "camera calibration", saved: true, title: "Lab")])
+        XCTAssertEqual(try find("calibratoin", app), ["Lab"])
+        XCTAssertEqual(try find("reykjavik", app), [])
+        // The words of an image arrive while the search is open.
+        try app.store.keep("Gate 47 Reykjavik", readIn: picture.id)
+        for _ in 0..<40 where app.library?.visibleNotes.isEmpty == true { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(app.library?.visibleNotes.map(\.title), ["Trip"])
+        XCTAssertEqual(try find("rekjavik", app), ["Trip"])
+        XCTAssertEqual(try find("zebra", app), [])
+    }
+
+    @MainActor func testLibrarySearchKeepsScopeTagsAndOrder() throws {
+        let parent = Bookmark(name: "Classes", accent: .sky), child = Bookmark(name: "Systems", accent: .coral, parentID: parent.id)
+        func note(_ title: String, _ text: String, age: Double, pinned: Bool = false, tags: [String] = [], in bookmark: UUID? = nil) -> Note {
+            Note(text: text, saved: true, modified: Date(timeIntervalSinceNow: -age), title: title,
+                 bookmarkID: bookmark, pinned: pinned, tags: tags)
+        }
+        let app = try openLibrary([
+            note("Newest", "about storage", age: 10, tags: ["school"]),
+            note("Storage", "disks", age: 300, in: child.id),
+            note("Pinned", "more storage", age: 200, pinned: true, tags: ["school"], in: parent.id),
+        ], [parent, child])
+        XCTAssertEqual(try find("", app), ["Pinned", "Newest", "Storage"])
+        XCTAssertEqual(try find("#school", app), ["Pinned", "Newest"])
+        // With words the best match comes first, as in Command-K, even when it is the oldest.
+        XCTAssertEqual(try find("storage", app).first, "Storage")
+        XCTAssertEqual(Set(try find("#school storgae", app)), ["Pinned", "Newest"])
+
+        let library = try XCTUnwrap(app.library)
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        let outline = try XCTUnwrap(all(XCTUnwrap(library.contentView)).compactMap { $0 as? NSOutlineView }.first)
+        outline.selectRowIndexes([1], byExtendingSelection: false)
+        XCTAssertEqual(library.selectedBookmarkID, parent.id)
+        XCTAssertEqual(try find("storage", app), ["Storage", "Pinned"])
+        XCTAssertEqual(try find("storgae", app).sorted(), ["Pinned", "Storage"])
+        XCTAssertEqual(try find("#school storage", app), ["Pinned"])
+        XCTAssertEqual(try find("", app), ["Pinned", "Storage"])
+    }
+
+    @MainActor func testLibraryFindsTextThatIsNotInTheIndexYet() throws {
+        let app = try openLibrary([Note(text: "grocery list", saved: true)])
+        // Typed a moment ago, and not written yet.
+        let open = try XCTUnwrap(app.embedded)
+        open.editor.insertText("quince ", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertEqual(try find("quince", app), ["quince grocery list"])
+        XCTAssertEqual(try find("grocery", app).count, 1)
+        XCTAssertTrue(app.embedded === open)
+        XCTAssertEqual(try find("", app).count, 1)
+
+        app.library?.onNew?(nil)
+        let draft = try XCTUnwrap(app.embedded)
+        draft.editor.insertText("persimmon", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertTrue(draft.flush())
+        XCTAssertFalse(draft.note.saved)
+        app.refreshLibrary()
+        XCTAssertEqual(try find("persimmon", app), ["persimmon"])
+        XCTAssertTrue(app.embedded === draft)
+        XCTAssertEqual(try find("#school persimmon", app), [])
+    }
+
     @MainActor func testSuggestionWaitsForPauseAndRequiresConfirmation() async throws {
         _ = NSApplication.shared
         let app = App()

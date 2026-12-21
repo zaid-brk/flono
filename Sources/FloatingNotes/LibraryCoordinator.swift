@@ -15,6 +15,7 @@ extension App {
                 return BookmarkMenus.manage(id, in: self.bookmarks, save: self.saveBookmarks)
             }
             window.editorShortcut = { [weak self] event in self?.embedded?.libraryKey(event) == true }
+            window.find = { [weak self] query, notes in self?.searchLibrary(query, in: notes) ?? [] }
             refreshLibrary()
             // Hidden panels still belong to the floating group until explicitly selected.
             let floating = Set(panels.map { $0.note.id })
@@ -51,6 +52,17 @@ extension App {
             }
             library.refresh(notes: notes, bookmarks: bookmarks, selected: embedded?.note.id)
         } catch { show(error) }
+    }
+
+    private func searchLibrary(_ query: String, in notes: [Note]) -> [Note] {
+        let found = search(query, in: notes, store).notes
+        // The index has neither a draft nor what was typed since the last write.
+        guard let panel = embedded, !found.contains(where: { $0.id == panel.note.id }) else { return found }
+        let note = panel.current
+        guard !note.saved || !note.reads(like: panel.note), !matching([note], query).isEmpty else { return found }
+        // Whether half a tag counts depends on the other notes.
+        let live = notes.map { $0.id == note.id ? note : $0 }
+        return matching(live, query).filter { $0.id == note.id } + found
     }
 
     private func selectLibraryNote(_ id: UUID?) {
