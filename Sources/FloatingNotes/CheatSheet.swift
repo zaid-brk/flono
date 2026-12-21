@@ -46,6 +46,7 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
             ("Menu bar", "Open Library"),
             ("⌘N in the library", "New note in this bookmark"),
             ("⌘F in the library", "Search notes"),
+            ("⌘W in the library", "Save and close"),
             ("Click the ribbon", "Choose or manage bookmarks"),
         ]),
         ("All Notes", [

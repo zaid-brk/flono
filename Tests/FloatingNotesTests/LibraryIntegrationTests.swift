@@ -1,4 +1,5 @@
 import AppKit
+import SQLite3
 import XCTest
 @testable import FloatingNotes
 
@@ -290,6 +291,99 @@ final class LibraryIntegrationTests: XCTestCase {
         XCTAssertEqual(try find("persimmon", app), ["persimmon"])
         XCTAssertTrue(app.embedded === draft)
         XCTAssertEqual(try find("#school persimmon", app), [])
+    }
+
+    /// Handed to the window directly. The test process is not active, so NSApp.sendEvent skips key equivalents.
+    @MainActor private func pressCommandW(in library: LibraryWindow) throws {
+        _ = library.performKeyEquivalent(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: library.windowNumber, context: nil, characters: "w",
+            charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13)))
+    }
+
+    @MainActor private func list(_ library: LibraryWindow) throws -> NSTableView {
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        return try XCTUnwrap(all(XCTUnwrap(library.contentView)).compactMap { $0 as? NSTableView }.first { !($0 is NSOutlineView) })
+    }
+
+    @MainActor func testCommandWSavesAndClosesFromEveryPane() throws {
+        let note = Note(text: "Hello", saved: true)
+        let app = try openLibrary([note])
+        for (index, focus) in ["editor", "search", "list"].enumerated() {
+            app.showLibrary()
+            let library = try XCTUnwrap(app.library), panel = try XCTUnwrap(app.embedded)
+            panel.editor.insertText("\(index)", replacementRange: NSRange(location: 0, length: 0))
+            XCTAssertTrue(library.makeFirstResponder(focus == "editor" ? panel.editor : focus == "search" ? library.search : try list(library)))
+            try pressCommandW(in: library)
+            XCTAssertFalse(library.isVisible, focus)
+            XCTAssertNil(app.library, focus)
+            XCTAssertNil(app.embedded, focus)
+            XCTAssertEqual(try app.store.savedNote(note.id)?.text, panel.editor.string, focus)
+        }
+        XCTAssertEqual(try app.store.savedNote(note.id)?.text, "210Hello")
+    }
+
+    @MainActor func testCommandWKeepsTheLibraryOpenWhenSavingFails() throws {
+        let note = Note(text: "Hello", saved: true)
+        let app = try openLibrary([note])
+        let library = try XCTUnwrap(app.library), panel = try XCTUnwrap(app.embedded)
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_open(root.appending(path: "notes.sqlite").path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TRIGGER broken BEFORE INSERT ON notes BEGIN SELECT RAISE(ABORT, 'no'); END", nil, nil, nil), SQLITE_OK)
+        var errors = 0
+        panel.report = { _ in errors += 1 }
+        panel.editor.insertText("!", replacementRange: NSRange(location: 5, length: 0))
+        try pressCommandW(in: library)
+        XCTAssertEqual(errors, 1)
+        XCTAssertTrue(library.isVisible)
+        XCTAssertTrue(app.embedded === panel)
+        XCTAssertEqual(panel.editor.string, "Hello!")
+        XCTAssertEqual(sqlite3_exec(db, "DROP TRIGGER broken", nil, nil, nil), SQLITE_OK)
+        try pressCommandW(in: library)
+        XCTAssertNil(app.library)
+        XCTAssertEqual(try app.store.savedNote(note.id)?.text, "Hello!")
+    }
+
+    @MainActor func testArchivedNotesShowOnlyInASearch() throws {
+        let old = Note(text: "tax forms", saved: true, title: "Old", archived: true, tags: ["money"])
+        let app = try openLibrary([Note(text: "tax list", saved: true, title: "Current"), old])
+        let library = try XCTUnwrap(app.library)
+        XCTAssertEqual(library.visibleNotes.map(\.title), ["Current"])
+        XCTAssertEqual(Set(try find("tax", app)), ["Current", "Old"])
+        XCTAssertEqual(try find("#money", app), ["Old"])
+        XCTAssertEqual(try find("  ", app), ["Current"])
+
+        // Opened from a search, it stays open and keeps its typing while the library refreshes.
+        XCTAssertEqual(try find("forms", app), ["Old"])
+        library.onSelect?(old.id)
+        let panel = try XCTUnwrap(app.embedded)
+        panel.editor.insertText("new ", replacementRange: NSRange(location: 0, length: 0))
+        app.refreshLibrary()
+        XCTAssertTrue(app.embedded === panel)
+        XCTAssertEqual(library.selectedNoteID, old.id)
+        // Clearing the search puts it away again, saved.
+        XCTAssertEqual(try find("", app), ["Current"])
+        XCTAssertNil(app.embedded)
+        XCTAssertEqual(try app.store.savedNote(old.id)?.text, "new tax forms")
+    }
+
+    @MainActor func testArchivingTheOpenNoteSavesItAndLeavesTheList() throws {
+        let note = Note(text: "Hello", saved: true)
+        let app = try openLibrary([note])
+        let library = try XCTUnwrap(app.library), panel = try XCTUnwrap(app.embedded)
+        panel.editor.insertText("!", replacementRange: NSRange(location: 5, length: 0))
+        panel.toggleArchived()
+        XCTAssertNil(app.embedded)
+        app.refreshLibrary()
+        XCTAssertTrue(library.visibleNotes.isEmpty)
+        XCTAssertNil(library.selectedNoteID)
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        let labels = all(try XCTUnwrap(library.contentView)).compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
+        XCTAssertTrue(labels.contains("Only archived notes"))
+        XCTAssertTrue(labels.contains("Select a note"))
+        let kept = try XCTUnwrap(app.store.savedNote(note.id))
+        XCTAssertTrue(kept.archived)
+        XCTAssertEqual(kept.text, "Hello!")
     }
 
     @MainActor func testSuggestionWaitsForPauseAndRequiresConfirmation() async throws {
