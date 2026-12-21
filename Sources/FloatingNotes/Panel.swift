@@ -21,6 +21,13 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
     private(set) var note: Note
     private let store: Store
+    weak var owner: App?
+    private var pendingSuggestion: Task<Void, Never>?
+    private var offered: Bookmark?
+    private let suggestion = NSButton()
+    private let dismiss = NSButton()
+    let recordButton = NSButton()
+    var recording: Meeting?
     enum CloseChoice { case save, discard, cancel }
     var askBeforeClosing: () -> CloseChoice = {
         let alert = NSAlert()
@@ -205,6 +212,25 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         surface.addSubview(penBar)
         editor.ink.finish = { [weak self] in self?.toggleDrawing() }
         paintAccent()
+        setupTools()
+        editor.changeMarks = { [weak self] range, delta, text in
+            guard let self else { return }
+            for i in self.note.meetings.indices where !self.note.meetings[i].marks.isEmpty {
+                self.note.meetings[i].track(range, delta: delta, text: text, at: nil)
+            }
+            if self.recording != nil {
+                self.recording?.track(range, delta: delta, text: text, at: self.owner?.meetings.engine.elapsed)
+            }
+        }
+        editor.playLine = { [weak self] range in
+            guard let self else { return }
+            for meeting in self.note.meetings.reversed() {
+                if let mark = meeting.marks.first(where: { NSLocationInRange($0.offset, range) }) {
+                    self.owner?.meetings.play(meeting, in: self, at: mark.seconds)
+                    return
+                }
+            }
+        }
 
         listButton.nextKeyView = ribbon
         ribbon.nextKeyView = closeButton
@@ -246,6 +272,8 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         page.alphaValue = on ? 0 : 1
         stripLabel.alphaValue = on ? 1 : 0
         stripDue.alphaValue = on ? 1 : 0
+        recordButton.isHidden = on
+        if on { hideSuggestion() }
         closeButton.isHidden = on
         listButton.isHidden = on
         minSize = on ? CGSize(width: 140, height: Self.strip.height) : CGSize(width: 250, height: 170)
@@ -376,7 +404,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     private func placeBell() {
         bell.sizeToFit()
         bell.frame = CGRect(x: 44, y: surface.bounds.height - 36,
-                            width: max(0, min(bell.frame.width, listButton.frame.minX - 48)), height: 24)
+                            width: max(0, min(bell.frame.width, recordButton.frame.minX - 48)), height: 24)
     }
 
     func windowDidResize(_ notification: Notification) { placeBell() }
@@ -428,7 +456,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     }
 
     @objc func chooseVersion(_ sender: NSMenuItem) {
-        guard let version = sender.representedObject as? Note, flush() else { return }
+        guard canLeave(), let version = sender.representedObject as? Note, flush() else { return }
         restore?(version)
     }
 
@@ -456,6 +484,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
     /// Archiving puts the note away. Unarchiving leaves it open.
     @objc func toggleArchived() {
+        guard canLeave() else { return }
         if file({ $0.archived.toggle() }), note.archived { close() }
     }
 
@@ -478,11 +507,14 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     }
 
     private func pickAccent() {
-        accentMenu().popUp(positioning: nil, at: CGPoint(x: 0, y: -4), in: ribbon)
+        guard let owner else { return }
+        let menu = BookmarkMenus.choose(note.bookmarkID, in: owner.bookmarks, assign: assign, save: owner.saveBookmarks)
+        menu.popUp(positioning: nil, at: CGPoint(x: 0, y: -4), in: ribbon)
     }
 
     @objc func chooseAccent(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? Accent else { return }
+        note.bookmarkID = nil
         note.accent = choice
         paintAccent()
         changed()
@@ -529,15 +561,16 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
             ink.erasing = false
             penBar.update()
             penBar.setFrameOrigin(CGPoint(x: (surface.bounds.width - penBar.frame.width) / 2, y: 12))
-            makeFirstResponder(ink)
+            editor.window?.makeFirstResponder(ink)
         } else {
             Self.pen = ink.pen
-            makeFirstResponder(editor)
+            editor.window?.makeFirstResponder(editor)
         }
         penBar.isHidden = !ink.drawing
     }
 
     @objc func toggleCollapsed() {
+        guard owner?.embedded !== self else { return }
         if editor.ink.drawing { toggleDrawing() }
         let collapsing = !note.collapsed
         finishResize()
@@ -644,14 +677,15 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     private func edited() {
         note.modified = Date()
         changed()
+        suggestAfterPause()
     }
 
     func undoManager(for view: NSTextView) -> UndoManager? { bodyUndo }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        if selector == #selector(insertBacktab) { return makeFirstResponder(closeButton) }
+        if selector == #selector(insertBacktab) { return owner?.embedded === self ? false : makeFirstResponder(closeButton) }
         guard [#selector(insertNewline), #selector(insertTab), #selector(moveDown)].contains(selector) else { return false }
-        makeFirstResponder(editor)
+        editor.window?.makeFirstResponder(editor)
         return true
     }
 
@@ -660,7 +694,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         let first = editor.mark(in: (editor.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0)))
         let atStart = editor.selectedRange() == NSRange(location: first == nil ? 0 : 2, length: 0)
         guard selector == #selector(insertBacktab) || (selector == #selector(moveUp) && atStart) else { return false }
-        makeFirstResponder(titleField)
+        editor.window?.makeFirstResponder(titleField)
         return true
     }
 
@@ -723,6 +757,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard canLeave() else { return false }
         if note.saved { return flush() }
         if current.isBlank { return flush(discard: true) }
         switch askBeforeClosing() {
@@ -733,11 +768,12 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     }
 
     @objc func saveAndExit() {
-        if flush(save: true) { close() }
+        if canLeave(), flush(save: true) { close() }
     }
 
     /// Moves the note to Recently Deleted. If that cannot be written the note stays open.
     @objc func deleteNote() {
+        guard canLeave() else { return }
         if !note.saved && current.isBlank { return requestClose() }
         snapshot()
         var value = note
@@ -810,7 +846,7 @@ private final class AlertField: NSTextField {
 
 extension NSWindow {
     /// Edit shortcuts normally come from the main menu, which a menu bar app does not have.
-    /// They go to whichever text is being edited.
+    /// They go to the focused editor or picture.
     func performEdit(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         // Undo only what can be seen. A strip has no text to show.
@@ -825,12 +861,171 @@ extension NSWindow {
         func edit(_ action: Selector) { firstResponder?.tryToPerform(action, with: nil) }
         switch event.charactersIgnoringModifiers {
         case "a": edit(#selector(NSText.selectAll))
-        case "c": edit(#selector(NSText.copy(_:)))
+        case "c":
+            if let picture = view as? Picture, let editor = picture.superview as? Editor {
+                picture.copy(to: editor.clipboard)
+            } else if let textView = view as? NSTextView {
+                textView.copy(nil)
+            } else {
+                edit(#selector(NSText.copy(_:)))
+            }
         case "x": edit(#selector(NSText.cut))
         case "v": edit(#selector(NSText.paste))
         case "z": history?.undo()
         default: return false
         }
         return true
+    }
+}
+
+extension Panel {
+    func dock(in host: NSView) {
+        makeFirstResponder(nil)
+        contentView = nil
+        surface.frame = host.bounds
+        surface.autoresizingMask = [.width, .height]
+        host.addSubview(surface)
+        backdrop.isHidden = true
+        surface.state = .inactive
+        surface.material = .contentBackground
+        surface.blendingMode = .withinWindow
+        header.isHidden = true
+        closeButton.isHidden = true
+        listButton.isHidden = true
+        placeBell()
+    }
+
+    func undock() {
+        surface.window?.makeFirstResponder(nil)
+        surface.removeFromSuperview()
+        contentView = surface
+        surface.frame = CGRect(origin: .zero, size: frame.size)
+        surface.material = .hudWindow
+        surface.state = .active
+        surface.blendingMode = .behindWindow
+        backdrop.isHidden = false
+        header.isHidden = false
+        closeButton.isHidden = false
+        listButton.isHidden = false
+        layoutPage()
+        placeBell()
+    }
+
+    func libraryKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "d" {
+            toggleDrawing()
+            return true
+        }
+        guard flags == .command else { return false }
+        switch event.charactersIgnoringModifiers {
+        case "s": _ = flush(save: true)
+        case "b" where editor.window?.firstResponder === editor: editor.toggleStrong()
+        case "\r" where editor.window?.firstResponder === editor: editor.toggleChecked()
+        case "/": openCheatSheet?()
+        default: return false
+        }
+        return true
+    }
+
+    private func setupTools() {
+        recordButton.frame = CGRect(x: listButton.frame.minX - 24, y: listButton.frame.minY, width: 22, height: 24)
+        recordButton.target = self
+        recordButton.action = #selector(openRecordings)
+        recordButton.isBordered = false
+        recordButton.autoresizingMask = [.minXMargin, .minYMargin]
+        surface.addSubview(recordButton)
+        updateRecordingIcon()
+        for button in [suggestion, dismiss] {
+            button.isHidden = true
+            button.target = self
+            button.isBordered = false
+            button.font = .systemFont(ofSize: 12, weight: .medium)
+            button.autoresizingMask = [.width, .minYMargin]
+            surface.addSubview(button)
+        }
+        suggestion.lineBreakMode = .byTruncatingTail
+        suggestion.action = #selector(acceptSuggestion)
+        dismiss.action = #selector(rejectSuggestion)
+        dismiss.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Dismiss bookmark suggestion")
+        dismiss.autoresizingMask = [.minXMargin, .minYMargin]
+    }
+
+    func updateRecordingIcon() {
+        let running = recording != nil
+        let symbol = running ? "stop.circle.fill" : note.meetings.isEmpty ? "mic" : "waveform.circle"
+        let label = running ? "Stop recording" : "Meeting recordings"
+        recordButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        recordButton.contentTintColor = running ? .systemRed : .secondaryLabelColor
+        recordButton.toolTip = label
+    }
+
+    @objc private func openRecordings() { owner?.meetings.open(self) }
+    func canLeave() -> Bool { owner?.meetings.canLeave(self) ?? true }
+
+    func saveMeeting(_ meeting: Meeting) -> Bool {
+        if let i = note.meetings.firstIndex(where: { $0.id == meeting.id }) {
+            note.meetings[i].transcript = meeting.transcript
+            note.meetings[i].summary = meeting.summary
+        } else {
+            note.meetings.append(meeting)
+            note.modified = .now
+        }
+        updateRecordingIcon()
+        return flush(save: true)
+    }
+
+    func syncBookmark() {
+        let item = owner?.bookmarks.first { $0.id == note.bookmarkID }
+        if let item { note.accent = item.accent }
+        paintAccent()
+        ribbon.toolTip = item?.name ?? "Choose bookmark"
+        ribbon.setAccessibilityLabel("Bookmark, " + (item?.name ?? "Unassigned"))
+        hideSuggestion()
+    }
+
+    func assign(_ item: Bookmark?) {
+        if let item, owner?.bookmarks.contains(item) != true { return }
+        if file({ $0.bookmarkID = item?.id; $0.accent = item?.accent ?? .lime; $0.dismissedBookmark = item == nil }) {
+            syncBookmark()
+        }
+    }
+
+    private func hideSuggestion() {
+        pendingSuggestion?.cancel()
+        pendingSuggestion = nil
+        suggestion.isHidden = true
+        dismiss.isHidden = true
+        offered = nil
+    }
+
+    private func suggestAfterPause() {
+        if pendingSuggestion != nil { hideSuggestion() }
+        guard let owner, note.bookmarkID == nil, !note.dismissedBookmark, !owner.bookmarks.isEmpty else { return }
+        let books = owner.bookmarks
+        pendingSuggestion = Task { [weak self, store] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self, self.surface.window?.isVisible == true, !self.note.collapsed else { return }
+            let candidate = self.current
+            let result = await Task.detached(priority: .utility) {
+                Bookmark.suggestion(for: candidate, from: (try? store.load()) ?? [], bookmarks: books)
+            }.value
+            guard !Task.isCancelled, let result, self.bell.isHidden, !self.note.collapsed else { return }
+            self.offered = result
+            self.suggestion.title = "Add to " + result.name + "?"
+            self.suggestion.frame = CGRect(x: 44, y: self.recordButton.frame.minY, width: max(20, self.recordButton.frame.minX - 70), height: 24)
+            self.dismiss.frame = CGRect(x: self.recordButton.frame.minX - 26, y: self.recordButton.frame.minY, width: 22, height: 24)
+            self.suggestion.isHidden = false
+            self.dismiss.isHidden = false
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { self.hideSuggestion() }
+        }
+    }
+
+    @objc private func acceptSuggestion() { if let offered { assign(offered) } }
+    @objc private func rejectSuggestion() {
+        note.dismissedBookmark = true
+        hideSuggestion()
+        changed()
     }
 }

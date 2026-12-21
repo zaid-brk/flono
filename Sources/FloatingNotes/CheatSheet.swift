@@ -28,6 +28,7 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
         ("Images and drawing", [
             ("\u{2318}V or drag in", "Add an image"),
             ("Drag it, or its corner", "Move or resize"),
+            ("Click it, then ⌘C", "Copy the image"),
             ("Click it, then Delete", "Remove it"),
             ("\u{21E7}\u{2318}D", "Draw, and again to stop"),
             ("Esc", "Stop drawing"),
@@ -39,7 +40,16 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
             ("\u{2318}M or double-click the top", "Collapse or expand"),
             ("\u{21E7}\u{2318}R", "Remind me, or about this item"),
             ("\u{2318}Delete, outside the text", "Delete note"),
-            ("Click the bookmark", "Bookmark color"),
+            ("Click the bookmark", "Choose a bookmark"),
+        ]),
+        ("Library and meetings", [
+            ("Menu bar", "Open Library"),
+            ("⌘N in the library", "New note in this bookmark"),
+            ("⌘F in the library", "Search notes and transcripts"),
+            ("Click the ribbon", "Choose or manage bookmarks"),
+            ("Click the microphone", "Record a meeting"),
+            ("Click the waveform", "Play a recording"),
+            ("Click a recorded line", "Play from that moment"),
         ]),
         ("All Notes", [
             ("\u{2318}K", "Open the list"),

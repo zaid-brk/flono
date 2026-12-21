@@ -407,7 +407,8 @@ final class FormatTests: XCTestCase {
         XCTAssertTrue(found("esc").contains("Stop drawing"))
         XCTAssertTrue(found("[x]").contains("Checked item"))
         XCTAssertTrue(found("#").contains("Heading"))
-        XCTAssertEqual(found("drawing").count, 5)
+        XCTAssertEqual(found("drawing").count, 6)
+        XCTAssertEqual(found("copy image"), ["Copy the image"])
         XCTAssertEqual(found("  ").count, CheatSheet.groups.map(\.1.count).reduce(0, +))
     }
 }

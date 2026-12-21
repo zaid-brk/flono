@@ -108,6 +108,15 @@ final class Picture: NSImageView {
         start = nil
     }
 
+    func copy(to board: NSPasteboard) {
+        guard let tiff = image?.tiffRepresentation else { return }
+        board.clearContents()
+        board.setData(tiff, forType: .tiff)
+        if let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            board.setData(png, forType: .png)
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 51, 117: remove?()

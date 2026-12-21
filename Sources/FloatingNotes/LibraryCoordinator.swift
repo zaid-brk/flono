@@ -1,0 +1,110 @@
+import AppKit
+
+extension App {
+    @objc func showLibrary() {
+        if library == nil {
+            let window = LibraryWindow()
+            library = window
+            window.onSelect = { [weak self] id in self?.selectLibraryNote(id) }
+            window.onNew = { [weak self] id in self?.newLibraryNote(id) }
+            window.onPopOut = { [weak self] in self?.popOut() }
+            window.canClose = { [weak self] in self?.leaveEditor() ?? true }
+            window.onClose = { [weak self] in self?.library = nil }
+            window.onBookmarkMenu = { [weak self] id in
+                guard let self else { return NSMenu() }
+                return BookmarkMenus.manage(id, in: self.bookmarks, save: self.saveBookmarks)
+            }
+            window.editorShortcut = { [weak self] event in self?.embedded?.libraryKey(event) == true }
+            refreshLibrary()
+            // Hidden panels still belong to the floating group until explicitly selected.
+            let floating = Set(panels.map { $0.note.id })
+            if let first = try? savedNotes().first(where: { !$0.archived && !floating.contains($0.id) }) {
+                selectLibraryNote(first.id)
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        library?.makeKeyAndOrderFront(nil)
+    }
+
+    func saveBookmarks(_ items: [Bookmark]) {
+        do {
+            try store.saveBookmarks(items)
+            bookmarks = items
+            panels.forEach { $0.syncBookmark() }
+            refreshLibrary()
+        } catch { show(error) }
+    }
+
+    func scheduleLibraryRefresh() {
+        guard library != nil, libraryRefresh?.isValid != true else { return }
+        libraryRefresh = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshLibrary() }
+        }
+    }
+
+    func refreshLibrary() {
+        guard let library else { return }
+        do {
+            var notes = try savedNotes()
+            if let panel = embedded, !notes.contains(where: { $0.id == panel.note.id }) {
+                notes.insert(panel.current, at: 0)
+            }
+            library.refresh(notes: notes, bookmarks: bookmarks, selected: embedded?.note.id)
+        } catch { show(error) }
+    }
+
+    private func selectLibraryNote(_ id: UUID?) {
+        guard id != embedded?.note.id else { return }
+        guard leaveEditor() else { return refreshLibrary() }
+        do {
+            if let id, let note = try store.savedNote(id) { open(note, inLibrary: true) }
+            refreshLibrary()
+        } catch { show(error) }
+    }
+
+    private func newLibraryNote(_ bookmark: UUID?) {
+        guard leaveEditor() else { return }
+        var note = Note()
+        note.bookmarkID = bookmark
+        note.accent = bookmarks.first(where: { $0.id == bookmark })?.accent ?? .lime
+        open(note, inLibrary: true)
+        refreshLibrary()
+        library?.makeFirstResponder(embedded?.editor)
+    }
+
+    // A single editor owns selection, undo, images and unsaved text in both windows.
+    func embed(_ panel: Panel) {
+        guard let library, embedded == nil else { return }
+        if panel.note.collapsed { panel.toggleCollapsed(); panel.finishResize() }
+        panel.orderOut(nil)
+        embedded = panel
+        panel.dock(in: library.editorHost)
+    }
+
+    func detachEditor() {
+        guard let panel = embedded else { return }
+        embedded = nil
+        panel.undock()
+    }
+
+    @discardableResult private func leaveEditor() -> Bool {
+        guard let panel = embedded else { return true }
+        if meetings.active === panel {
+            popOut()
+            return true
+        }
+        guard panel.flush(save: true) else { return false }
+        detachEditor()
+        panel.close()
+        return true
+    }
+
+    func popOut() {
+        guard let panel = embedded else { return }
+        detachEditor()
+        panel.reveal()
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(panel.editor)
+        refreshLibrary()
+    }
+}
