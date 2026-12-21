@@ -738,6 +738,10 @@ final class Store {
     /// Run at launch only, while no undo can bring one back.
     func dropUnusedImages() throws {
         try queue.sync {
+            // An unreadable note may have lost the IDs of its images, so nothing goes while there is one.
+            skipped = []
+            _ = try notes()
+            guard skipped.isEmpty else { return }
             try execute("""
                 DELETE FROM images WHERE NOT EXISTS (SELECT 1 FROM notes WHERE instr(notes.document, images.id) > 0)
                     AND NOT EXISTS (SELECT 1 FROM versions WHERE instr(versions.document, images.id) > 0)

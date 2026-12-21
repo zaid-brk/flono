@@ -112,6 +112,27 @@ final class UnreadableTests: XCTestCase {
         XCTAssertEqual(store.listBackups().count, 2)
     }
 
+    func testCleanupKeepsImagesWhileANoteIsUnreadable() throws {
+        for damage in ["x''", "substr(document, 1, 20)"] {
+            let image = UUID(), unused = UUID()
+            var note = Note(text: "Medlar", saved: true)
+            note.images = [Placed(id: image, frame: CGRect(x: 0, y: 0, width: 10, height: 10))]
+            for id in [image, unused] { try store.saveImage(Data("picture".utf8), as: id) }
+            try store.flush(note)
+            store = nil
+            try sqlite("UPDATE notes SET document = \(damage) WHERE id = '\(note.id)'")
+            store = try Store(url: url)
+            // Without a load before it, as the cleanup must not depend on one.
+            try store.dropUnusedImages()
+            XCTAssertNotNil(try store.image(image), damage)
+            XCTAssertNotNil(try store.image(unused), damage)
+            try sqlite("DELETE FROM notes WHERE id = '\(note.id)'")
+            try store.dropUnusedImages()
+            XCTAssertNil(try store.image(image), damage)
+            XCTAssertNil(try store.image(unused), damage)
+        }
+    }
+
     func testNothingIsSavedOverAnUnreadableNote() throws {
         let (good, bad) = try fixture([unknownTint, brokenJSON]), before = try rows(bad)
         for note in bad {
