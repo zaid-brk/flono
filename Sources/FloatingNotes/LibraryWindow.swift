@@ -52,6 +52,8 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
     var onClose: (() -> Void)?
     var canClose: (() -> Bool)?
     var editorShortcut: ((NSEvent) -> Bool)?
+    /// Notes that fit the query, best first. Without words they keep the order they came in.
+    var find: (String, [Note]) -> [Note] = { matching($1, $0) }
 
     private(set) var selectedBookmarkID: UUID?
     private(set) var selectedNoteID: UUID?
@@ -381,11 +383,11 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
         }
         let scoped = allNotes.filter { note in
             note.deleted == nil && (selectedBookmarkID == nil || note.bookmarkID.map { scope.contains($0) } == true)
-        }
-        visibleNotes = matching(scoped, search.stringValue).sorted { first, second in
+        }.sorted { first, second in
             if first.pinned != second.pinned { return first.pinned }
             return first.modified > second.modified
         }
+        visibleNotes = find(search.stringValue, scoped)
         updating = true
         table.reloadData()
         if let selected, let row = visibleNotes.firstIndex(where: { $0.id == selected }) {
