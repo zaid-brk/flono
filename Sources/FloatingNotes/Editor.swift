@@ -157,6 +157,13 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     /// Tests use their own, so they never touch the clipboard.
     var clipboard = NSPasteboard.general
 
+    override func copy(_ sender: Any?) {
+        let range = selectedRange()
+        guard range.length > 0, range.upperBound <= text.length else { return }
+        clipboard.clearContents()
+        clipboard.setString(text.substring(with: range), forType: .string)
+    }
+
     override func paste(_ sender: Any?) {
         guard let bytes = Self.imageBytes(on: clipboard) else {
             guard clipboard != .general else { return super.paste(sender) }
@@ -276,10 +283,13 @@ final class Editor: NSTextView, NSTextStorageDelegate {
 
     /// What has changed since the last styling. Styling during an edit would move the cursor to the end of the line.
     private var dirty: NSRange?
+    var changeMarks: ((NSRange, Int, NSString) -> Void)?
+    var playLine: ((NSRange) -> Void)?
 
     func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
                      range: NSRange, changeInLength delta: Int) {
         guard !styling else { return }
+        if mask.contains(.editedCharacters) { changeMarks?(range, delta, storage.string as NSString) }
         dirty = dirty.map { NSUnionRange($0, range) } ?? range
     }
 
@@ -432,7 +442,11 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if let line = boxLine(event) { check([line]) } else { super.mouseDown(with: event) }
+        if let line = boxLine(event) { check([line]); return }
+        super.mouseDown(with: event)
+        if event.clickCount == 1, selectedRange().length == 0, storage.length > 0 {
+            playLine?(line(at: min(selectedRange().location, storage.length)))
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {

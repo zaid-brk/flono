@@ -167,6 +167,39 @@ final class CanvasTests: XCTestCase {
         XCTAssertTrue(panel.firstResponder === panel.editor)
     }
 
+    @MainActor func testCommandCCopiesTheFocusedTextOrPicture() throws {
+        let panel = try open(Note(text: "Before café after"))
+        let editor = panel.editor
+        let board = NSPasteboard(name: .init(UUID().uuidString))
+        defer { board.releaseGlobally() }
+        editor.clipboard = board
+        let copy = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "c",
+            charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8))
+
+        XCTAssertTrue(panel.makeFirstResponder(editor))
+        editor.setSelectedRange(NSRange(location: 7, length: 4))
+        XCTAssertTrue(panel.performKeyEquivalent(with: copy))
+        XCTAssertEqual(board.string(forType: .string), "café")
+
+        panel.addImage(png, at: CGPoint(x: 30, y: 100))
+        let picture = try XCTUnwrap(editor.pictures.first)
+        XCTAssertTrue(panel.makeFirstResponder(picture))
+        XCTAssertTrue(panel.performKeyEquivalent(with: copy))
+        XCTAssertNil(board.string(forType: .string))
+        let bytes = try XCTUnwrap(Editor.imageBytes(on: board))
+        let copied = try XCTUnwrap(NSImage(data: bytes))
+        XCTAssertEqual(copied.size, picture.image?.size)
+        XCTAssertEqual(editor.pictures.map(\.id), [picture.id])
+
+        XCTAssertTrue(panel.makeFirstResponder(editor))
+        editor.setSelectedRange(NSRange(location: 12, length: 5))
+        XCTAssertTrue(panel.performKeyEquivalent(with: copy))
+        XCTAssertEqual(board.string(forType: .string), "after")
+        XCTAssertNil(Editor.imageBytes(on: board))
+        XCTAssertEqual(editor.string, "Before café after")
+    }
+
     @MainActor func testPasteAndFailedWrites() throws {
         let panel = try open()
         var errors = 0

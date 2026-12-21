@@ -10,6 +10,10 @@ struct Note: Codable, Equatable {
     var modified = Date()
     var title = ""
     var accent = Accent.lime
+    var bookmarkID: UUID?
+    var bookmarkVersion = 1
+    var dismissedBookmark = false
+    var meetings = [Meeting]()
     /// This note's own background color. Without one it follows the menu bar choice.
     var tint: Tint?
     var scroll = 0.0
@@ -50,7 +54,7 @@ struct Note: Codable, Equatable {
         title == other.title && text == other.text && format == other.format && images == other.images && ink == other.ink
     }
 
-    var isBlank: Bool { (title + text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty && ink.isEmpty }
+    var isBlank: Bool { meetings.isEmpty && (title + text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty && ink.isEmpty }
 
     /// The title, or else the first line with something on it.
     var heading: String {
@@ -75,6 +79,11 @@ extension Note {
         modified = try box.decode(Date.self, forKey: .modified)
         title = try box.decodeIfPresent(String.self, forKey: .title) ?? ""
         accent = try box.decodeIfPresent(Accent.self, forKey: .accent) ?? .lime
+        // Only pre-bookmark documents should infer membership from their ribbon.
+        bookmarkID = try box.decodeIfPresent(UUID.self, forKey: .bookmarkID)
+        if !box.contains(.bookmarkVersion), bookmarkID == nil { bookmarkID = Bookmark.legacy(accent)?.id }
+        dismissedBookmark = try box.decodeIfPresent(Bool.self, forKey: .dismissedBookmark) ?? false
+        meetings = try box.decodeIfPresent([Meeting].self, forKey: .meetings) ?? []
         tint = try box.decodeIfPresent(Tint.self, forKey: .tint)
         scroll = try box.decodeIfPresent(Double.self, forKey: .scroll) ?? 0
         collapsed = try box.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
@@ -128,6 +137,9 @@ final class Store {
         db = handle
         self.url = url
         try execute("CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, document BLOB NOT NULL)")
+        try execute("CREATE TABLE IF NOT EXISTS bookmarks(id TEXT PRIMARY KEY, document BLOB NOT NULL)")
+        try execute("CREATE TABLE IF NOT EXISTS audio(id TEXT NOT NULL, bytes BLOB NOT NULL)")
+        try execute("CREATE INDEX IF NOT EXISTS audio_id ON audio(id)")
         try execute("CREATE TABLE IF NOT EXISTS images(id TEXT PRIMARY KEY, bytes BLOB NOT NULL)")
         // The words in each image. An image never changes, so what was read stays right for as long as it exists.
         try execute("CREATE TABLE IF NOT EXISTS seen(id TEXT PRIMARY KEY, words TEXT NOT NULL)")
@@ -367,7 +379,7 @@ final class Store {
     }
 
     private func write(_ note: Note) throws {
-        if !note.saved && note.text.isEmpty && note.title.isEmpty && note.images.isEmpty && note.ink.isEmpty {
+        if !note.saved && note.text.isEmpty && note.title.isEmpty && note.images.isEmpty && note.ink.isEmpty && note.meetings.isEmpty {
             // Drafts have no versions, so damage there must not keep one from closing.
             try execute("DELETE FROM notes WHERE id = ?", note: note)
         } else {
@@ -379,6 +391,7 @@ final class Store {
     }
 
     private func remove(_ note: Note) throws {
+        for recording in note.meetings { try execute("DELETE FROM audio WHERE id = ?", key: recording.id) }
         try execute("DELETE FROM versions WHERE note = ?", note: note)
         try execute("DELETE FROM notes WHERE id = ?", note: note)
     }
@@ -433,6 +446,10 @@ final class Store {
                 try keep(note, unlessIn: history(note.id))
                 (note.title, note.text, note.format) = (version.title, version.text, version.format)
                 (note.images, note.ink, note.cursor, note.scroll) = (version.images, version.ink, version.cursor, version.scroll)
+                for index in note.meetings.indices {
+                    let id = note.meetings[index].id
+                    note.meetings[index].marks = version.meetings.first { $0.id == id }?.marks ?? []
+                }
                 note.modified = .now
                 try execute("INSERT OR REPLACE INTO notes VALUES (?, ?)", note: note, data: JSONEncoder().encode(note))
             }
@@ -515,10 +532,17 @@ final class Store {
     func carry(_ unsaved: [Note], into copy: URL) throws {
         let other = try Store(url: copy), there = try other.load()
         for var note in unsaved where !note.isBlank {
-            if there.contains(where: { $0.id == note.id && $0.deleted == nil && $0.reads(like: note) }) { continue }
+            if there.contains(where: { $0.id == note.id && $0.deleted == nil && $0.reads(like: note) && $0.meetings == note.meetings }) { continue }
             for picture in note.images where try other.image(picture.id) == nil {
                 // One that cannot be read shows as missing, as it would here.
                 if let bytes = try? image(picture.id) { try other.saveImage(bytes, as: picture.id) }
+            }
+            for index in note.meetings.indices {
+                let temp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: temp) }
+                try exportAudio(note.meetings[index].id, to: temp)
+                note.meetings[index].id = UUID()
+                try other.importAudio(note.meetings[index].id, from: temp)
             }
             note.id = UUID()
             note.saved = false
@@ -582,8 +606,9 @@ final class Store {
     /// Reads everything once. The search index is left out, since it can be built again.
     func check() throws {
         _ = try load()
+        _ = try bookmarks()
         try queue.sync {
-            for table in ["notes", "images", "versions"] {
+            for table in ["notes", "images", "versions", "bookmarks", "audio"] {
                 var result = ""
                 try execute("PRAGMA integrity_check(\(table))") { stmt in
                     if let line = sqlite3_column_text(stmt, 0) { result += String(cString: line) }
@@ -701,6 +726,66 @@ final class Store {
         queue.async {
             do { try self.saving { try self.write(note) } }
             catch { DispatchQueue.main.async { onFailure(error) } }
+        }
+    }
+}
+
+extension Store {
+    func bookmarks() throws -> [Bookmark] {
+        try queue.sync {
+            var result: [Bookmark]?
+            try execute("SELECT document FROM bookmarks WHERE id = 'library'") { stmt in
+                guard let bytes = sqlite3_column_blob(stmt, 0) else { throw self.failure }
+                result = try JSONDecoder().decode([Bookmark].self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0))))
+            }
+            if let result { return result }
+            let used = Set(try notes("SELECT document FROM notes").compactMap(\.bookmarkID))
+            return Accent.allCases.compactMap(Bookmark.legacy).filter { used.contains($0.id) }
+        }
+    }
+
+    func saveBookmarks(_ values: [Bookmark]) throws {
+        try queue.sync {
+            try saving {
+                try transaction {
+                    try execute("INSERT OR REPLACE INTO bookmarks VALUES (?, ?)", text: "library", data: JSONEncoder().encode(values))
+                    for var note in try notes("SELECT document FROM notes") {
+                        guard let item = values.first(where: { $0.id == note.bookmarkID }), item.accent != note.accent else { continue }
+                        note.accent = item.accent
+                        try write(note)
+                    }
+                }
+            }
+        }
+    }
+
+    // Bounded chunks keep hour-long meetings off the heap. Backup and restore include audio.
+    func importAudio(_ id: UUID, from file: URL) throws {
+        try queue.sync {
+            let input = try FileHandle(forReadingFrom: file)
+            defer { try? input.close() }
+            try transaction {
+                try execute("DELETE FROM audio WHERE id = ?", key: id)
+                var any = false
+                while let data = try input.read(upToCount: 1_048_576), !data.isEmpty {
+                    try execute("INSERT INTO audio VALUES (?, ?)", key: id, data: data)
+                    any = true
+                }
+                if !any { throw StorageError(message: "No audio was recorded.") }
+            }
+        }
+    }
+
+    func exportAudio(_ id: UUID, to file: URL) throws {
+        try queue.sync {
+            try Data().write(to: file, options: .withoutOverwriting)
+            let output = try FileHandle(forWritingTo: file)
+            defer { try? output.close() }
+            try execute("SELECT bytes FROM audio WHERE id = ? ORDER BY rowid", key: id) { stmt in
+                guard let bytes = sqlite3_column_blob(stmt, 0) else { throw self.failure }
+                try output.write(contentsOf: Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0))))
+            }
+            if try output.offset() == 0 { throw StorageError(message: "Recording unavailable.") }
         }
     }
 }

@@ -14,6 +14,7 @@ final class App: NSObject, NSApplicationDelegate {
     var status: NSStatusItem!
     var store: Store! {
         didSet {
+            bookmarks = (try? store.bookmarks()) ?? []
             screenshotReader = Reader()
             answers = AnswerBook(directory: store.url.deletingLastPathComponent())
             screenshots?.stop()
@@ -25,13 +26,18 @@ final class App: NSObject, NSApplicationDelegate {
             }
             screenshots.start()
             recentShot = nil
-            store?.didWrite = { [weak self] in DispatchQueue.main.async { self?.remindersChanged() } }
+            store?.didWrite = { [weak self] in DispatchQueue.main.async { self?.remindersChanged(); self?.scheduleLibraryRefresh() } }
             // At launch, and when a backup brings in other reminders, and images it has no words for.
             tried = []
             remindersChanged()
         }
     }
     var panels = [Panel]()
+    var library: LibraryWindow?
+    weak var embedded: Panel?
+    var libraryRefresh: Timer?
+    var bookmarks = [Bookmark]()
+    lazy var meetings = MeetingController(app: self)
     weak var lastFocused: Panel?
     let list = NotesList()
     private let reader = Reader()
@@ -111,7 +117,10 @@ final class App: NSObject, NSApplicationDelegate {
                 root = FileManager.default.temporaryDirectory.appending(path: id)
                 defaults = UserDefaults(suiteName: id)!
                 smokeDirectory = root
-                DispatchQueue.main.async { self.checkMenu() }
+                DispatchQueue.main.async {
+                    if testing && CommandLine.arguments.contains("--library-preview") { self.previewLibrary() }
+                    else { self.checkMenu() }
+                }
             }
             guard try claim(root) else { return NSApp.terminate(nil) }
             // A test copy with the real app's identity would cancel the real reminders.
@@ -224,28 +233,30 @@ final class App: NSObject, NSApplicationDelegate {
         list.orderOut(nil)
         cheatSheet.dismiss()
         picker.orderOut(nil)
-        if panels.contains(where: { $0.isVisible }) {
-            guard panels.allSatisfy({ $0.flush() }) else { return }
+        var floating = panels.filter { $0 !== embedded }
+        if floating.contains(where: { $0.isVisible }) {
+            guard floating.allSatisfy({ $0.flush() }) else { return }
             // NSApp.orderedWindows leaves out panels.
             let order = (NSWindow.windowNumbers(options: []) ?? []).compactMap { number in
-                panels.first { $0.windowNumber == number.intValue }
+                floating.first { $0.windowNumber == number.intValue }
             }
-            if order.count == panels.count { panels = order.reversed() }
-            if let lastFocused, let index = panels.firstIndex(of: lastFocused) {
-                panels.remove(at: index)
-                panels.append(lastFocused)
+            if order.count == floating.count { floating = order.reversed() }
+            if let lastFocused, let index = floating.firstIndex(of: lastFocused) {
+                floating.remove(at: index)
+                floating.append(lastFocused)
             }
-            previous = panels.last?.fullFrame
-            panels.forEach { $0.orderOut(nil) }
+            previous = floating.last?.fullFrame
+            panels = floating + (embedded.map { [$0] } ?? [])
+            floating.forEach { $0.orderOut(nil) }
             returnFocus()
             return
         }
-        if restoreGroup(), panels.isEmpty { open(blank()) }
+        if restoreGroup(), panels.allSatisfy({ $0 === embedded }) { open(blank()) }
     }
 
     // Alerts activate this app. Once no note is visible, step aside so the previous app gets the keyboard back.
     private func returnFocus() {
-        guard !panels.contains(where: { $0.isVisible }), NSApp.modalWindow == nil,
+        guard library?.isVisible != true, !panels.contains(where: { $0.isVisible }), NSApp.modalWindow == nil,
               NSWorkspace.shared.frontmostApplication == .current else { return }
         NSApp.hide(nil)
     }
@@ -260,12 +271,12 @@ final class App: NSObject, NSApplicationDelegate {
             } catch { show(error); return false }
         }
 
-        for panel in panels {
+        for panel in panels where panel !== embedded {
             if panel.settledFrame == panel.frame { panel.setFrame(placement.fit(panel.frame), display: true) }
             if !panel.isVisible { panel.reveal() }
             panel.orderFrontRegardless()
         }
-        panels.last?.makeKeyAndOrderFront(nil)
+        panels.last(where: { $0 !== embedded })?.makeKeyAndOrderFront(nil)
         return true
     }
 
@@ -314,9 +325,11 @@ final class App: NSObject, NSApplicationDelegate {
         return note
     }
 
-    func open(_ note: Note) {
+    func open(_ note: Note, inLibrary: Bool = false) {
         if let panel = panels.first(where: { $0.note.id == note.id }) {
-            panel.makeKeyAndOrderFront(nil)
+            if inLibrary { embed(panel) }
+            else if panel === embedded { popOut() }
+            else { panel.makeKeyAndOrderFront(nil) }
             return
         }
         let layout = placement
@@ -325,6 +338,8 @@ final class App: NSObject, NSApplicationDelegate {
         let anchor = lastFocused?.fullFrame ?? panels.last?.fullFrame ?? previous ?? initial
         let frame = layout.place(note.frame ?? anchor, avoiding: panels.map(\.frame))
         let panel = Panel(note, store: store, frame: frame)
+        panel.owner = self
+        panel.syncBookmark()
         panel.apply(background, opacity: opacity)
         panel.fit = { [weak self] in self?.placement.fit($0) ?? $0 }
         panel.didFocus = { [weak self, weak panel] in self?.lastFocused = panel }
@@ -351,6 +366,10 @@ final class App: NSObject, NSApplicationDelegate {
         }
         panel.report = { [weak self] in self?.show($0) }
         panel.didClose = { [weak self, weak panel] in
+            if let panel, self?.embedded === panel {
+                self?.detachEditor()
+                self?.scheduleLibraryRefresh()
+            }
             self?.previous = panel?.fullFrame
             self?.picker.orderOut(nil)
             if self?.lastFocused === panel { self?.lastFocused = nil }
@@ -358,6 +377,7 @@ final class App: NSObject, NSApplicationDelegate {
             self?.returnFocus()
         }
         panels.append(panel)
+        if inLibrary { embed(panel); return }
         panel.reveal()
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(note.collapsed ? panel.header : panel.editor)
@@ -728,6 +748,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     @objc func chooseBackup(_ sender: NSMenuItem) {
+        guard meetings.canReplaceLibrary() else { return }
         guard let url = sender.representedObject as? URL,
               let date = store.listBackups().first(where: { $0.url == url })?.date,
               confirmRestore(date) else { return }
@@ -749,6 +770,9 @@ final class App: NSObject, NSApplicationDelegate {
             list.orderOut(nil)
             toast.dismiss()
             captureToast.dismiss()
+            detachEditor()
+            self.library?.close()
+            meetings.player.stopPlayback()
             panels.forEach { $0.close() }
             NSApp.unhideWithoutActivation()
             // Opens the drafts of the restored library, as after a launch.
@@ -786,8 +810,10 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard meetings.canReplaceLibrary() else { return .terminateCancel }
         if let frame = lastFocused?.fullFrame ?? panels.last?.fullFrame { previous = frame }
         guard panels.allSatisfy({ $0.flush() }) else { return .terminateCancel }
+        meetings.player.stopPlayback()
         cleanSmokeFixture()
         guard let alerts, let store, let due = try? store.due() else { return .terminateNow }
         // A reminder set just now must reach macOS first. An unanswered permission question must not block quitting.
@@ -811,6 +837,8 @@ extension App: NSMenuDelegate {
         }
         _ = item(panels.contains(where: { $0.isVisible }) ? "Hide Notes" : "Show Notes", #selector(toggle))
         _ = item("New Note", #selector(newNote), key: "n")
+        _ = item("Open Library", #selector(showLibrary))
+        if meetings.active != nil { _ = item("Stop Recording", #selector(stopMeeting)) }
         _ = item("Quick Capture", #selector(quickCapture))
         let current = panels.first(where: { $0.isKeyWindow }) ?? lastFocused
         if let current, current.isVisible, panels.contains(current) {

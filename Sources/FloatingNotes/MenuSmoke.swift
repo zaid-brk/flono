@@ -42,3 +42,46 @@ extension App {
               panel.editor.string == "A" else { exit(8) }
     }
 }
+
+extension App {
+    /// Only run in the fresh, temporary library created by --qa --smoke-test.
+    func previewLibrary() {
+        guard defaults !== UserDefaults.standard, CommandLine.arguments.contains("--smoke-test") else { return }
+        if CommandLine.arguments.contains("--preview-light") { NSApp.appearance = NSAppearance(named: .aqua) }
+        if CommandLine.arguments.contains("--preview-dark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
+        let school = Bookmark(name: "University", accent: .sky)
+        let course = Bookmark(name: "CSCE 421", accent: .coral, parentID: school.id)
+        let ideas = Bookmark(name: "Project ideas", accent: .mint)
+        let meetings = Bookmark(name: "Meetings", accent: .honey)
+        saveBookmarks([school, course, ideas, meetings])
+        let examples = [
+            ("Gradient descent", "A smaller learning rate makes each step shorter.\n\nTry the same starting point with three different rates. Plot the loss after each step.\n\n☐ Compare the curves before Thursday", course),
+            ("Lab meeting", "We picked a date for the first demo.", meetings),
+            ("Linear regression", "Review the cost function and gradient descent.", course),
+            ("Campus map", "Show the quiet study rooms near my next class.", ideas),
+            ("Office hours", "Bring the marked-up practice exam.", school)]
+        do {
+            for (i, example) in examples.enumerated() {
+                var note = Note(text: example.1, saved: true, modified: Date().addingTimeInterval(-Double(i * 86400)),
+                                title: example.0, accent: example.2.accent, bookmarkID: example.2.id)
+                if i == 1 {
+                    let recording = Meeting(duration: 5, transcript: "Let's run the first demo on Thursday. I'll book the room.",
+                                            summary: "Decisions\nFirst demo on Thursday.\n\nAction items\nBook the room.",
+                                            marks: [.init(offset: 0, seconds: 1)])
+                    note.meetings = [recording]
+                    let url = store.url.deletingLastPathComponent().appending(path: "fixture.caf")
+                    let recorder = try MeetingAudioRecorder(url: url)
+                    recorder.mix(Array(repeating: 0, count: 80000), at: 0)
+                    try recorder.finish()
+                    try store.importAudio(recording.id, from: url)
+                }
+                try store.flush(note)
+            }
+            showLibrary()
+            if CommandLine.arguments.contains("--preview-player"), let lab = try savedNotes().first(where: { !$0.meetings.isEmpty }) {
+                library?.onSelect?(lab.id)
+                if let panel = embedded { self.meetings.play(lab.meetings[0], in: panel) }
+            }
+        } catch { show(error) }
+    }
+}
