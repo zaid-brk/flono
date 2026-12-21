@@ -387,7 +387,10 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
             if first.pinned != second.pinned { return first.pinned }
             return first.modified > second.modified
         }
-        visibleNotes = find(search.stringValue, scoped)
+        let searching = !search.stringValue.allSatisfy(\.isWhitespace)
+        let found = find(search.stringValue, scoped)
+        visibleNotes = found.filter { searching || !$0.archived }
+        emptyNotes.stringValue = searching ? "No matching notes" : found.isEmpty ? "No notes" : "Only archived notes"
         updating = true
         table.reloadData()
         if let selected, let row = visibleNotes.firstIndex(where: { $0.id == selected }) {
@@ -404,7 +407,6 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
     }
 
     private func updateEmptyState() {
-        emptyNotes.stringValue = search.stringValue.isEmpty ? "No notes" : "No matching notes"
         emptyNotes.isHidden = !visibleNotes.isEmpty
         emptyEditor.isHidden = selectedNoteID != nil
         popOut.isEnabled = selectedNoteID != nil
@@ -527,6 +529,7 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
         if flags == .command {
             switch event.charactersIgnoringModifiers {
             case "n": newNote(); return true
+            case "w": performClose(nil); return true
             case "f":
                 notesPane.isHidden = false
                 panes.needsLayout = true
