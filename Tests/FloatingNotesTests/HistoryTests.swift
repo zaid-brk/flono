@@ -1,4 +1,5 @@
 import AppKit
+import SQLite3
 import XCTest
 @testable import FloatingNotes
 
@@ -122,7 +123,7 @@ final class HistoryTests: XCTestCase {
         try store.flush((0..<200).map { Note(text: "note \($0) " + String(repeating: "x", count: 500), saved: true) })
         try store.backUp(now: start)
         store = nil
-        try sqlite(".dbconfig defensive off", "UPDATE notes SET document = x'00' WHERE rowid = 5")
+        try damageNotes()
         store = try Store(url: url)
         XCTAssertThrowsError(try store.backUp(now: start.addingTimeInterval(60 * 86400)))
         XCTAssertEqual(store.listBackups().count, 1)
@@ -174,6 +175,24 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(old.line(changedFrom: new), "old line")
         XCTAssertEqual(Note(text: "same", title: "T").line(changedFrom: new), "same")
         XCTAssertNil(Note().line(changedFrom: new))
+    }
+
+    /// Overwrites the first page of the notes table, as a bad disk could.
+    private func damageNotes() throws {
+        var db: OpaquePointer?, stmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT rootpage, page_size FROM sqlite_schema, pragma_page_size WHERE name = 'notes'",
+                                          -1, &stmt, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(stmt), SQLITE_ROW)
+        let page = UInt64(sqlite3_column_int64(stmt, 0)), size = UInt64(sqlite3_column_int64(stmt, 1))
+        sqlite3_finalize(stmt)
+        // Any write makes other connections read the file again.
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE changed(x)", nil, nil, nil), SQLITE_OK)
+        let file = try FileHandle(forWritingTo: url)
+        defer { try? file.close() }
+        try file.seek(toOffset: (page - 1) * size)
+        try file.write(contentsOf: Data(repeating: 0xFF, count: Int(size)))
     }
 
     private func sqlite(_ sql: String...) throws {
@@ -264,8 +283,7 @@ final class HistoryTests: XCTestCase {
         app.open(same)
         app.open(edited)
         try XCTUnwrap(app.panels.last).editor.insertText("typed and ", replacementRange: NSRange(location: 0, length: 0))
-        try sqlite("UPDATE notes SET document = x'00'",
-                   "CREATE TRIGGER broken BEFORE INSERT ON notes BEGIN SELECT RAISE(FAIL, 'no'); END")
+        try damageNotes()
         let menu = NSMenu()
         app.menuNeedsUpdate(menu)
         XCTAssertNotNil(menu.item(withTitle: "Notes Could Not Be Read"))

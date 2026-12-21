@@ -75,19 +75,25 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Alerts to cancel and to add. One that is due stays, as macOS may be about to show it after sleep.
-    nonisolated static func changes(_ held: Set<String>, _ due: [Due], now: Date = .now) -> (cancel: [String], add: [Due]) {
+    /// So does one for an unreadable note, as nobody knows what became of its reminder.
+    nonisolated static func changes(_ held: Set<String>, _ due: [Due], unreadable: Set<String> = [],
+                                    now: Date = .now) -> (cancel: [String], add: [Due]) {
         let rounds = due.map { $0.rounds.filter { $0.date > now } }
         // ponytail: macOS may keep only the 64 soonest, as iOS does. Others are added as these pass. Every reminder
         // gets its first alert before any gets a second, or daily ones would push out one that is weeks away.
         let first = rounds.compactMap(\.first).sorted { $0.date < $1.date }.prefix(64)
         let next = first + rounds.flatMap { $0.dropFirst() }.sorted { $0.date < $1.date }.prefix(64 - first.count)
         let wanted = Set(next.map(\.id) + due.filter { $0.date <= now }.map(\.id))
-        return (held.subtracting(wanted).sorted(), next.filter { !held.contains($0.id) })
+        return (held.subtracting(wanted).filter { !isFor(unreadable, $0) }.sorted(), next.filter { !held.contains($0.id) })
+    }
+
+    private nonisolated static func isFor(_ notes: Set<String>, _ id: String) -> Bool {
+        Due.target(of: id).map { notes.contains($0.note.uuidString) } ?? false
     }
 
     func settle() async { await work?.value }
 
-    func match(_ due: [Due]) {
+    func match(_ due: [Due], unreadable: Set<String>) {
         // One at a time, or an older list could bring back what a newer one has cancelled.
         work = Task { [center, work] in
             await work?.value
@@ -97,7 +103,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
                 status = await center.notificationSettings().authorizationStatus
             }
             let held = Set(await center.pendingNotificationRequests().map(\.identifier))
-            let (cancel, add) = Self.changes(held, due)
+            let (cancel, add) = Self.changes(held, due, unreadable: unreadable)
             center.removePendingNotificationRequests(withIdentifiers: cancel)
             var failed = false
             for reminder in add {
@@ -115,7 +121,9 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
             blocked = status == .denied || failed
             // Those already shown go once the reminder is done or moved.
             let wanted = Set(due.map(\.id)), shown = await center.deliveredNotifications().map(\.request.identifier)
-            center.removeDeliveredNotifications(withIdentifiers: shown.filter { !wanted.contains($0) })
+            center.removeDeliveredNotifications(withIdentifiers: shown.filter {
+                !wanted.contains($0) && !Self.isFor(unreadable, $0)
+            })
         }
     }
 

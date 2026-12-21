@@ -140,6 +140,7 @@ final class App: NSObject, NSApplicationDelegate {
             ) { [weak self] _ in MainActor.assumeIsolated { self?.paint() } }
             store = try Store(url: root.appending(path: "notes.sqlite"))
             _ = try? deletedNotes()
+            let unreadable = store.unreadable.count
             try? store.dropUnusedImages()
             store.clearUnfinished()
             backUp()
@@ -161,6 +162,8 @@ final class App: NSObject, NSApplicationDelegate {
             status.menu = NSMenu()
             status.menu?.delegate = self
             NSApp.servicesProvider = self
+            // Once, as the menu goes on saying it.
+            if unreadable > 0 { notice(unreadable == 1 ? "1 note could not be read" : "\(unreadable) notes could not be read") }
             if testing, smokeDirectory == nil { toggle() }
             let choice = Binding(rawValue: defaults.string(forKey: "shortcut") ?? "") ?? .control
             if !CommandLine.arguments.contains("--smoke-test") {
@@ -611,9 +614,10 @@ final class App: NSObject, NSApplicationDelegate {
         DispatchQueue.global(qos: .utility).async {
             try? store.settle(except: open)
             guard let due = try? store.due() else { return }
+            let unreadable = store.unreadable
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.store === store else { return }
-                self.alerts?.match(due)
+                self.alerts?.match(due, unreadable: unreadable)
                 self.panels.forEach { $0.showReminders() }
                 self.nextDue?.invalidate()
                 guard let next = due.flatMap(\.rounds).map(\.date).filter({ $0 > .now }).min() else { return }
@@ -652,7 +656,10 @@ final class App: NSObject, NSApplicationDelegate {
     func openReminder(_ id: UUID, item: UUID?) {
         guard NSApp.modalWindow == nil else { return }
         do {
-            guard let note = try store.load().first(where: { $0.id == id && $0.deleted == nil }) else { return }
+            guard let note = try store.load().first(where: { $0.id == id && $0.deleted == nil }) else {
+                if store.unreadable.contains(id.uuidString) { notice("This note could not be read") }
+                return
+            }
             bringUp(note)
             if let item { panels.first { $0.note.id == id }?.jump(toItem: item) }
         } catch { show(error) }
@@ -815,7 +822,7 @@ final class App: NSObject, NSApplicationDelegate {
         guard let alerts, let store, let due = try? store.due() else { return .terminateNow }
         // A reminder set just now must reach macOS first. An unanswered permission question must not block quitting.
         // Both ways out need the main queue, so never call terminate from a block on it.
-        alerts.match(due)
+        alerts.match(due, unreadable: store.unreadable)
         var waiting = true
         let quit = { if waiting { waiting = false; sender.reply(toApplicationShouldTerminate: true) } }
         Task { await alerts.settle(); quit() }
@@ -893,7 +900,11 @@ extension App: NSMenuDelegate {
         }
         menu.addItem(.separator())
         do {
-            let notes = try savedNotes()
+            let notes = try savedNotes(), unreadable = store.unreadable.count
+            if unreadable > 0 {
+                menu.addItem(withTitle: unreadable == 1 ? "1 Note Could Not Be Read" : "\(unreadable) Notes Could Not Be Read",
+                             action: nil, keyEquivalent: "")
+            }
             for note in notes.filter({ !$0.archived }).prefix(5) {
                 item(String(note.displayHeading.prefix(40)), #selector(reopen)).representedObject = note
             }
