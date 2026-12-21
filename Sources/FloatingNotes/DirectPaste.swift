@@ -14,8 +14,15 @@ struct PasteTarget {
     static func supports(_ bundle: String, role: String, subrole: String?) -> Bool {
         let terminals = ["terminal", "iterm", "ghostty", "wezterm", "alacritty", "kitty", "warp", "hyper", "tabby", "rio.terminal", "termius", "vscode", "cursor", "zed", "jetbrains"]
         return !terminals.contains(where: { bundle.lowercased().contains($0) })
+            && bundle != "com.todesktop.230313mzl4w4u92" // Cursor
             && [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role)
             && subrole != kAXSecureTextFieldSubrole
+    }
+
+    /// Chrome was observed to report success for AXSelectedText without changing the field.
+    /// Brave, Edge and Arc are assumed to do the same because they share Chromium.
+    static func needsMenuPaste(_ bundle: String) -> Bool {
+        ["com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser"].contains(bundle)
     }
 
     @MainActor static func focused() -> Self? {
@@ -61,9 +68,8 @@ struct PasteTarget {
         }
         return Self { text in
             guard unchanged() else { return false }
-            // Chrome reports success for AXSelectedText without changing the field.
-            // Invoke its own Paste menu action only for a focused web form control.
-            if bundle == "com.google.Chrome" {
+            // Invoke the browser's own Paste menu action only for a focused web form control.
+            if needsMenuPaste(bundle) {
                 var web = false, parent = field
                 for _ in 0..<24 {
                     guard let next = element(parent, kAXParentAttribute) else { break }

@@ -40,6 +40,22 @@ final class PullToolsTests: XCTestCase {
         XCTAssertFalse(PasteTarget.supports("com.apple.Terminal", role: "AXTextArea", subrole: nil))
         XCTAssertFalse(PasteTarget.supports("browser", role: "AXTextField", subrole: "AXSecureTextField"))
     }
+
+    func testDirectPasteBlocksCursorByBundleID() {
+        XCTAssertFalse(PasteTarget.supports("com.todesktop.230313mzl4w4u92", role: "AXTextArea", subrole: nil))
+        XCTAssertTrue(PasteTarget.supports("com.todesktop.another-app", role: "AXTextArea", subrole: nil))
+    }
+
+    func testDirectPasteUsesMenuInChromiumBrowsers() {
+        for bundle in ["com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser"] {
+            XCTAssertTrue(PasteTarget.supports(bundle, role: "AXTextField", subrole: nil), bundle)
+            XCTAssertTrue(PasteTarget.needsMenuPaste(bundle), bundle)
+        }
+        for bundle in ["com.apple.Safari", "com.apple.TextEdit"] {
+            XCTAssertTrue(PasteTarget.supports(bundle, role: "AXTextField", subrole: nil), bundle)
+            XCTAssertFalse(PasteTarget.needsMenuPaste(bundle), bundle)
+        }
+    }
 }
 
 extension PullToolsTests {
