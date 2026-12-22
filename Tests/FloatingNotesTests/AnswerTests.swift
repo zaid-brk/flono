@@ -187,6 +187,50 @@ final class AnswerTests: XCTestCase {
         ] { XCTAssertEqual(facts(query, text).first.map { $0.isAnswer ? $0.value : "unsure" }, value, text) }
     }
 
+    func testTheFirstLineIsSilentWhenTheCodeMayBeWrong() {
+        let flight = "Flight AA 1932\nConfirmation: KX72QP"
+        for (query, text) in [("flight confirmation", flight), ("flight booking", flight), ("flights confirmation", flight),
+                              ("flight confirmation", flight + "\nDeparts 7:15am-9:40am"), ("flight confirmation", "Flight: AA 1932\nConfirmation: KX72QP")] {
+            XCTAssertEqual(facts(query, text).filter(\.isAnswer).map(\.value), ["KX72QP"], "\(query): \(text)")
+        }
+        // A later line may replace the code, or say that it belongs to something else.
+        for later in ["New one: QQ81PL", "Rebooked, now QQ81PL", "Changed to QQ81PL", "now QQ81PL", "wrong, it is QQ81PL", "Rebooked as QQ81PL on Jan 6",
+                      "Rebooked as QQHWPL on Jan 6", "wrong, it is 8821307", "Updated by phone on Jan 6", "Not the right confirmation 4 us", "that one is for the hotel", "Gate 4, code is for Bo"] {
+            XCTAssertEqual(facts("flight confirmation", flight + "\n" + later).filter(\.isAnswer), [], later)
+        }
+        // Another form of the word or a synonym may be another thing.
+        for (query, first) in [("training confirmation", "Train NJ 3821"), ("rent confirmation", "Rental CA 12"), ("care confirmation", "Car CA 12"),
+                               ("plan confirmation", "Plane BA 12"), ("boarding confirmation", "Flight AA 1932"),
+                               // Every word of the first line was asked for.
+                               ("flight confirmation", "Hotel near flight 88 gate"), ("mom confirmation", "Call mom 5pm"), ("flight confirmation", "Hotel after flight AA 1932")] {
+            XCTAssertEqual(facts(query, first + "\nConfirmation: KX72QP").filter(\.isAnswer), [], "\(query): \(first)")
+        }
+        for value in ["14Jan", "14JAN", "24JAN2026", "4-JAN-2026", "JAN14", "24hrs", "24HRS", "10-DAYS", "1030AM", "2nd-floor", "GATE-4"] {
+            XCTAssertEqual(facts("flight confirmation", "Flight AA 1932\nConfirmation: \(value)").filter(\.isAnswer), [], value)
+        }
+        for (query, text) in [("flight confirmation", "Flight AA 1932\n\nConfirmation: KX72QP"), ("flight confirmation", "- Flight AA 1932\n- Confirmation: KX72QP"),
+                              // Whose flight it is stands nowhere near the code.
+                              ("return flight confirmation", flight + "\nReturn 2 library books"),
+                              // A pass is no passport.
+                              ("gym pass", "Gym pass CA 12\nPassport: KX72QP"),
+                              // This is only the one for the hotel.
+                              ("flight and hotel confirmation", "Flight AA 1932\nHotel confirmation: HX2210")] {
+            XCTAssertEqual(facts(query, text).filter(\.isAnswer), [], "\(query): \(text)")
+        }
+        // The answer that was there before stays the only one.
+        XCTAssertEqual(facts("flight booking", "Flight booking BA 12\nConfirmation: KX72QP").filter(\.isAnswer).map(\.value), ["BA 12"])
+        // Another note may have the code that is meant, whatever it calls it.
+        for (query, other, value) in [("flight confirmation", "Flight BA 12\nPNR: ZZ9PQR", nil), ("flight confirmation", "Flight BA 12\nSeat 12A", "KX72QP"),
+                                      ("flight confirmation", "Confirmation changed to ZZ9PQR", nil), ("flight confirmation", "New confirmation: 4471", nil),
+                                      ("flight confirmation", "Dentist\nMoved to Friday", "KX72QP"),
+                                      ("return flight confirmation", "Return flight confirmation is with Bo", nil)] {
+            let notes = [flight, other].map { (id: UUID(), page: Page(title: "", text: $0, images: [])) }
+            for notes in [notes, notes.reversed()] {
+                XCTAssertEqual(Reader().pull(query, from: notes).first { $0.isAnswer && $0.value == "KX72QP" }?.value, value, "\(query): \(other)")
+            }
+        }
+    }
+
     func testALineWithoutAValueIsNoAnswer() throws {
         try add("", "toner is TN-760")
         try add("", "replaced the toner")

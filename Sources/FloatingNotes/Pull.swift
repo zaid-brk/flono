@@ -128,7 +128,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
     let changes = Set(Asked.changes.compactMap(vocabulary.known)), moves = Set(Asked.moves.compactMap(vocabulary.known))
     var found = [(fact: Fact, score: Double, isNews: Bool)]()
     var promising = [(index: Int, anywhere: [Double], score: Double)]()
-    var headed = [Fact]()
+    var headed: Fact?
     for (index, note) in notes.enumerated() {
         let anywhere = tables.indices.map { meets($0, note.words) }
         let score = zip(weights, anywhere).reduce(0) { $0 + $1.0 * $1.1 }
@@ -185,8 +185,8 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
                 let text = (line.text as NSString).substring(with: place)
                 let isCertain = fits && hasCode && isOwn && !isOthers && place.length > 0 && !isUnsure && !isTied && (isSaid || asked.shape?.isDistinct == true)
                 let isAnswer = isNear && isCertain
-                if isCertain, !isNear, number == 1, part == 0, note.isShort, speaks(note, for: place, asked, vocabulary.words) {
-                    headed.append(Fact(value: text, line: line.text, range: place, start: line.start, note: index, image: nil, isAnswer: true))
+                if isCertain, !isNear, number == 1, part == 0, note.isShort, speaks(note, for: place, asked) {
+                    headed = Fact(value: text, line: line.text, range: place, start: line.start, note: index, image: nil, isAnswer: true)
                 }
                 score = score / whole + (fits ? 0.25 : 0) + (value.isNext ? 0.1 : 0) + (value.isExact ? 0.1 : 0) - (isOthers ? 0.15 : 0)
                 found.append((Fact(value: text, line: line.text, range: place, start: line.start, note: index, image: line.image, isAnswer: isAnswer), score,
@@ -221,36 +221,52 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
         for i in best.indices where best[i].score < top - 0.12 { best[i].fact.isAnswer = false }
     }
     // "Flight AA 1932" speaks for the line under it only when there is no other answer and no other note could be meant.
-    if headed.count == 1, !best.contains(where: { $0.fact.isAnswer || $0.isNews }),
-       notes.filter({ note in tables.indices.allSatisfy { Asked.generic.contains(asked.terms[$0]) || meets($0, note.words) >= 0.6 } }).count == 1,
-       let at = best.firstIndex(where: { $0.fact.note == headed[0].note && $0.fact.start == headed[0].start }) {
-        best[at].fact = headed[0]
+    // Another note about a flight could be if it has all the words, or some code under another name.
+    // So could "Confirmation changed to ZZ9PQR", which does not say for what.
+    if let headed, !best.contains(where: \.fact.isAnswer),
+       notes.filter({ note in
+           let first = notes[headed.note].lines[0].words, subject = tables.indices.filter { !Asked.generic.contains(asked.terms[$0]) }
+           let missing = subject.filter { meets($0, note.words) < 0.6 }
+           return missing.isEmpty || missing.allSatisfy { meets($0, first) < 0.85 }
+               && note.lines.contains { $0.text.range(of: anyCode, options: .regularExpression) != nil }
+               || note.lines.contains { line in line.words.contains { changes.contains($0) || moves.contains($0) } && subject.contains { meets($0, line.words) >= 0.6 && meets($0, first) < 0.85 } }
+       }).count == 1,
+       let at = best.firstIndex(where: { $0.fact.note == headed.note && $0.fact.start == headed.start }) {
+        best[at].fact = headed
         best.insert(best.remove(at: at), at: 0)
     }
     let shown = best.prefix(limit).map(\.fact)
     return shown.filter(\.isAnswer) + shown.filter { !$0.isAnswer }
 }
 
+/// A day, a length of time or a word with a number, as in "24JAN2026", "24HRS" or "GATE-4", is no booking code.
+private let bookingCode = #"^(?=.*[A-Z])(?=.*\d)(?![\d-]*(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)|[\d-]+(?:[AP]M|HR|HOUR|MIN|DAY|WEEK|WK|MONTH|YEAR)|[A-Z]{4,}-)[A-Z\d-]{5,}$"#
+/// Anything in a text that may be a code, also one of six letters or only digits.
+private let anyCode = #"(?<![\w-]|\d:)(?:(?=[\w-]*\d)[\w-]{5,}|[A-Z]{6}\b)"#
+
 /// Whether the first line of a short note, such as "Flight AA 1932", says what the "Confirmation: KX72QP" under it belongs to.
-/// Both may hold only words that were asked for, the value stands alone, and nothing after it starts another subject.
+/// Both may hold only words that were asked for, the value stands alone, and nothing after it starts another subject or may replace it.
+/// A later line without a number, such as "that one is for the hotel", may do either.
 /// The value must look like a booking code, because a total or a date in a short list may belong to anything.
-private func speaks(_ note: Parts, for value: NSRange, _ asked: Asked, _ vocabulary: [String]) -> Bool {
-    let first = note.lines[0], line = note.lines[1], text = line.text as NSString, colon = text.range(of: ":").location
-    guard line.start == first.start + first.text.utf16.count + 1, !first.text.contains(where: { ":=,".contains($0) }), value.location > colon,
-          !note.lines.contains(where: \.isListed), !note.lines.dropFirst(2).contains(where: \.isLabel),
-          text.substring(with: value).range(of: #"^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d-]{5,}$"#, options: .regularExpression) != nil,
+private func speaks(_ note: Parts, for value: NSRange, _ asked: Asked) -> Bool {
+    let first = note.lines[0], line = note.lines[1], later = note.lines.dropFirst(2), text = line.text as NSString, colon = text.range(of: ":").location
+    guard line.start == first.start + first.text.utf16.count + 1, value.location > colon, !note.lines.contains(where: \.isListed), later.allSatisfy({ $0.text.contains(where: \.isNumber) }),
+          text.substring(with: value).range(of: bookingCode, options: .regularExpression) != nil,
           // "Passport NO 4471" is a label with its value, not a heading.
           Asked.generic.isDisjoint(with: split(first.text)) else { return false }
-    // A part of a word or a typo is not enough here: "car" is not "Carpet".
-    func isSame(_ term: String, _ word: String) -> Bool { strength(term, word: word, isKnown: true) >= 0.85 }
-    func isAsked(_ word: String) -> Bool { asked.terms.contains { isSame($0, word) } }
     // A number alone may be a value itself, as in "Garage 7730".
     let above = split(first.text.replacingOccurrences(of: #"\s[A-Z]{2}\s?\d{1,4}\s*$"#, with: "", options: .regularExpression))
-    let label = split(text.substring(to: colon)), later = note.lines.dropFirst(2).flatMap(\.words).map { vocabulary[$0] }
-    let rest = text.substring(with: NSRange(location: colon + 1, length: value.location - colon - 1)) + " " + text.substring(from: value.upperBound)
-    return !above.isEmpty && above.allSatisfy(isAsked) && !label.isEmpty && label.allSatisfy { Asked.generic.contains($0) || isAsked($0) }
-        && asked.terms.allSatisfy { term in Asked.generic.contains(term) || (above + label).contains { isSame(term, $0) } }
-        && !later.contains { word in label.contains { isSame($0, word) } } && split(rest).isEmpty
+    let label = split(text.substring(to: colon)), below = later.map(\.text).joined(separator: "\n"), rest = text.replacingCharacters(in: value, with: " ") as NSString
+    // Another form is not enough in the first line: "Train" is not "training". A label may say "booking" for "confirmation".
+    func isSame(_ term: String, _ word: String) -> Bool { term == word || term + "s" == word || term == word + "s" }
+    func isLabel(_ term: String, _ word: String) -> Bool { strength(term, word: word, isKnown: true) >= 0.85 }
+    let kinds = label.filter { !Asked.generic.contains($0) }
+    return above.allSatisfy { word in asked.terms.contains { isSame($0, word) } }
+        && kinds.count <= 1 && kinds.allSatisfy { word in asked.terms.contains { isLabel($0, word) } }
+        && asked.terms.allSatisfy { term in Asked.generic.contains(term) || above.contains { isSame(term, $0) } || label.contains { isLabel(term, $0) } }
+        && split(rest.substring(from: colon)).isEmpty
+        && !split(below).contains { word in Asked.changes.union(Asked.moves).union(Asked.generic).contains(word) || label.contains { isLabel($0, word) } }
+        && below.range(of: anyCode, options: .regularExpression) == nil
 }
 
 // MARK: Reading notes
