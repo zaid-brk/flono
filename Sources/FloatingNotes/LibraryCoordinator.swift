@@ -9,6 +9,7 @@ extension App {
             window.onNew = { [weak self] id in self?.newLibraryNote(id) }
             window.onPopOut = { [weak self] in self?.popOut() }
             window.canClose = { [weak self] in self?.leaveEditor() ?? true }
+            window.didFocus = { [weak self] in self?.libraryWasLast = true }
             window.onClose = { [weak self] in self?.library = nil }
             window.onBookmarkMenu = { [weak self] id in
                 guard let self else { return NSMenu() }

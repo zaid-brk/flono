@@ -50,6 +50,7 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
     var onPopOut: (() -> Void)?
     var onBookmarkMenu: ((UUID?) -> NSMenu)?
     var onClose: (() -> Void)?
+    var didFocus: (() -> Void)?
     var canClose: (() -> Bool)?
     var editorShortcut: ((NSEvent) -> Bool)?
     /// Notes that fit the query, best first. Without words they keep the order they came in.
@@ -546,5 +547,6 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { canClose?() ?? true }
+    func windowDidBecomeKey(_ notification: Notification) { didFocus?() }
     func windowWillClose(_ notification: Notification) { onClose?() }
 }

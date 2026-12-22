@@ -344,6 +344,35 @@ final class LibraryIntegrationTests: XCTestCase {
         XCTAssertEqual(try app.store.savedNote(note.id)?.text, "Hello!")
     }
 
+    @MainActor func testTheCheatSheetGivesTheKeyboardBackToWhereItWas() throws {
+        let app = try openLibrary([Note(text: "Hello", saved: true)]), sheet = app.cheatSheet
+        defer { sheet.dismiss() }
+        app.newNote()
+        let library = try XCTUnwrap(app.library), note = try XCTUnwrap(app.panels.first { $0 !== app.embedded })
+        XCTAssertTrue(note.isKeyWindow)
+        // Tests are not the active app, so macOS gives them no key library. This is what it would say.
+        func useLibrary() { library.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: library)) }
+        func closeSheet() {
+            sheet.find()
+            XCTAssertTrue(sheet.isKeyWindow)
+            sheet.dismiss()
+        }
+        useLibrary()
+        app.toggleCheatSheet()
+        closeSheet()
+        XCTAssertFalse(note.isKeyWindow)
+        note.makeKeyAndOrderFront(nil)
+        app.toggleCheatSheet()
+        closeSheet()
+        XCTAssertTrue(note.isKeyWindow)
+        // From the library to a note while the sheet is open.
+        useLibrary()
+        app.toggleCheatSheet()
+        note.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: note))
+        closeSheet()
+        XCTAssertTrue(note.isKeyWindow)
+    }
+
     @MainActor func testArchivedNotesShowOnlyInASearch() throws {
         let old = Note(text: "tax forms", saved: true, title: "Old", archived: true, tags: ["money"])
         let app = try openLibrary([Note(text: "tax list", saved: true, title: "Current"), old])
