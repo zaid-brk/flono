@@ -177,11 +177,11 @@ final class AnswerTests: XCTestCase {
             ("bio exam", "Biology\nExam: March 14", "March 14"), ("ins policy", "Insurance\nPolicy: HL-5529", "HL-5529"), ("apartment rent", "Apartment\n\nRent: $1,850", "$1,850"),
             ("hotel reference", "Booking references Rome\nHotel: 5512", "5512"), ("printer serial", "Printer\nSerial: MAR-07", "MAR-07"),
             ("dentist appointment", "Dentist\nAppointment: Feb 9\nBalance: $88\nNow $44", "Feb 9"), ("dentist appointment", "Dentist\nAppointment: Feb 9\nUpdated Jan 6", "Feb 9"),
-            ("mom birthday", "Mom\nBirthday: June 4\nChanged number Jan 6", "June 4"), ("lab phone", "Laboratory\nPhone: 555-018-7711", "555-018-7711"),
+            ("mom birthday", "Mom\nBirthday: June 4\nChanged number Jan 6", "June 4"), ("lease expires", "Lease\nExpires: July 31, 2027\nStarting Aug 1, 2026", "July 31, 2027"), ("lab phone", "Laboratory\nPhone: 555-018-7711", "555-018-7711"),
         ] { XCTAssertEqual(facts(query, text).filter(\.isAnswer).map(\.value), [value], "\(query): \(text)") }
         for (query, text) in [("doctor number", "Google doc\nNumber: 4471"), ("dentist appointment", "Dentist\nAppointment: Feb 9\nMoved to Feb 16"),
                               ("dentist appointment", "Dentist\n- Appointment: Feb 9\n- Changed: Feb 16"),
-                              ("dentist appointment", "Dentist\nAppointment: Feb 9\nCorrection: Feb 16")] {
+                              ("dentist appointment", "Dentist\nAppointment: Feb 9\nCorrection: Feb 16"), ("rent due", "Rent\nRent due Feb 9\nActually Feb 10\nDeposit due Jan 6")] {
             XCTAssertEqual(facts(query, text).filter(\.isAnswer), [], text)
         }
         XCTAssertEqual(facts("hotel reference", "Reference letters\nHotel: 5512").filter(\.isAnswer), [])

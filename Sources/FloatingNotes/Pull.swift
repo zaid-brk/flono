@@ -129,7 +129,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
     func known(_ words: Set<String>) -> Set<Int> { Set(words.compactMap(vocabulary.known)) }
     let generic = known(Asked.generic.union(["numbers", "codes"])), references = known(referring), reference = known(["reference"]), plain = known(labels.union(places).union(Asked.shapes.keys))
     let replacing = changes.union(moves).union(known(correcting)), linking = replacing.union(known(joining.union(cues).union(labels).union(["use", "from", "they", "with"])))
-    let replaced = known(["was", "from", "wrong", "replaced", "not"]), pointing = known(["now", "new", "to", "is", "instead"]), stamps = known(["updated", "update", "changed", "replaced"])
+    let replaced = known(["was", "from", "wrong", "replaced", "not"]), pointing = known(["now", "new", "to", "is", "instead"]), stamps = known(["updated", "update", "changed", "replaced", "reissued", "starting"])
     func isAsked(_ word: Int) -> Bool { tables.contains { $0[word] > 0 } }
     func isOther(_ word: Int) -> Bool { !isAsked(word) && !plain.contains(word) }
     /// "Booking reference" and "reference numbers" are about references. "Reference letters" is about letters.
@@ -207,6 +207,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
         return false
     }
     var found = [(fact: Fact, score: Double, isNews: Bool)]()
+    var replacedScore = 0.0
     var promising = [(index: Int, anywhere: [Double], score: Double)]()
     for (index, note) in notes.enumerated() {
         let anywhere = tables.indices.map { meets($0, note.words) }
@@ -272,8 +273,9 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
                 }
                 let text = (line.text as NSString).substring(with: place)
                 var isAnswer = isNear && fits && hasCode && hasReference && isOwn && !isOthers && place.length > 0 && !isUnsure && !isTied && (isSaid || asked.shape?.isDistinct == true)
-                if isAnswer, isVouched && isDoubtful(number, clause, value.range, in: note.lines) || isReplacedBelow(text, number, in: note.lines, &below) { isAnswer = false }
+                if isAnswer, isVouched && isDoubtful(number, clause, value.range, in: note.lines) { isAnswer = false }
                 score = score / whole + (fits ? 0.25 : 0) + (value.isNext ? 0.1 : 0) + (value.isExact ? 0.1 : 0) - (isOthers ? 0.15 : 0)
+                if isAnswer, isReplacedBelow(text, number, in: note.lines, &below) { (isAnswer, replacedScore) = (false, max(replacedScore, score)) }
                 found.append((Fact(value: text, line: line.text, range: place, start: line.start, note: index, image: line.image, isAnswer: isAnswer), score,
                               fits && isSaid && !value.isWhole && covered >= 0.5 && (isMoved || isReplaced || clause.words.contains(where: changes.contains))))
             }
@@ -301,8 +303,8 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
             best.insert(news, at: 0)
         }
     }
-    // An answer that fits much worse than the best one is to something else.
-    if let top = best.first(where: \.fact.isAnswer)?.score {
+    // An answer that fits much worse than the best one is to something else, also when the best one was replaced.
+    if let top = best.first(where: \.fact.isAnswer).map({ max($0.score, replacedScore) }) {
         for i in best.indices where best[i].score < top - 0.12 { best[i].fact.isAnswer = false }
     }
     let shown = best.prefix(limit).map(\.fact)
