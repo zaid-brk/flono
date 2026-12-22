@@ -70,7 +70,7 @@ final class App: NSObject, NSApplicationDelegate {
         return alert.runModal() == .alertFirstButtonReturn
     }
     private var backupTimer: Timer?
-    private var backupFailed = false
+    var backupFailed = false
     var previous: CGRect? {
         get {
             guard let string = defaults.string(forKey: "lastPanelFrame") else { return nil }
@@ -585,7 +585,8 @@ final class App: NSObject, NSApplicationDelegate {
     private func erase(_ notes: [Note]) {
         guard let first = notes.first else { return }
         let name = notes.count == 1 ? "\u{201C}" + first.heading.prefix(40) + "\u{201D}" : "\(notes.count) notes"
-        let limit = store.keepsOldCopies ? "longer than" : "up to"
+        // Old backups go only after a new one was made.
+        let limit = store.keepsOldCopies || backupFailed ? "longer than" : "up to"
         if confirm("Delete \(name) permanently?", "You can't undo this. Backups can keep a copy for \(limit) \(Note.daysKept) days.") {
             // Undo must not bring back a note that was just erased.
             toast.dismiss()

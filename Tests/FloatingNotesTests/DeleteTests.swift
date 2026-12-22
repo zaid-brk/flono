@@ -275,9 +275,13 @@ final class DeleteTests: XCTestCase {
         app.confirm = { said.append($1); return false }
         app.showDeleted()
         app.list.eraseButton.performClick(nil)
+        app.backupFailed = true
+        app.list.eraseButton.performClick(nil)
+        app.backupFailed = false
         try app.store.setAside()
         app.list.eraseButton.performClick(nil)
-        XCTAssertEqual(said, ["You can't undo this. Backups can keep a copy for up to 30 days.", "You can't undo this. Backups can keep a copy for longer than 30 days."])
+        let longer = "You can't undo this. Backups can keep a copy for longer than 30 days."
+        XCTAssertEqual(said, ["You can't undo this. Backups can keep a copy for up to 30 days.", longer, longer])
     }
 
     @MainActor func testPermanentDeletionAsksAndLeavesNoText() throws {
