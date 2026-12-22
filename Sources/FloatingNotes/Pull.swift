@@ -304,8 +304,9 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
         }
     }
     // An answer that fits much worse than the best one is to something else, also when the best one was replaced.
-    if let top = best.first(where: \.fact.isAnswer).map({ max($0.score, replacedScore) }) {
-        for i in best.indices where best[i].score < top - 0.12 { best[i].fact.isAnswer = false }
+    // The line that replaces it may fit worse.
+    if let top = best.first(where: \.fact.isAnswer)?.score {
+        for i in best.indices where best[i].score < (best[i].isNews ? top : max(top, replacedScore)) - 0.12 { best[i].fact.isAnswer = false }
     }
     let shown = best.prefix(limit).map(\.fact)
     return shown.filter(\.isAnswer) + shown.filter { !$0.isAnswer }
