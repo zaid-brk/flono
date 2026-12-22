@@ -176,6 +176,95 @@ final class UnreadableTests: XCTestCase {
         XCTAssertEqual(try rows(bad), before)
     }
 
+    private let bookmarkRow = "SELECT typeof(document), hex(document) FROM bookmarks WHERE id = 'library'"
+    private let books = [Bookmark(name: "School", accent: .coral), Bookmark(name: "Garden", accent: .mint)]
+
+    /// An accent this build does not know, broken JSON and an empty row.
+    private let damagedBookmarks = ["CAST(replace(CAST(document AS TEXT), 'Coral', 'Neon') AS BLOB)", "substr(document, 1, 20)", "x''"]
+
+    private func damageBookmarks(_ change: String) throws -> String {
+        try store.saveBookmarks(books)
+        store = nil
+        let before = try sqlite(bookmarkRow)
+        try sqlite("UPDATE bookmarks SET document = \(change) WHERE id = 'library'")
+        let after = try sqlite(bookmarkRow)
+        XCTAssertNotEqual(after, before, change)
+        store = try Store(url: url)
+        return after
+    }
+
+    func testNothingIsSavedOverUnreadableBookmarks() throws {
+        for damage in damagedBookmarks {
+            try sqlite("DELETE FROM bookmarks")
+            let before = try damageBookmarks(damage)
+            XCTAssertThrowsError(try store.bookmarks(), damage)
+            XCTAssertThrowsError(try store.saveBookmarks([Bookmark(name: "New", accent: .sky)]), damage)
+            XCTAssertEqual(try sqlite(bookmarkRow), before, damage)
+        }
+        // A list that can be read is still replaced.
+        try sqlite("DELETE FROM bookmarks")
+        try store.saveBookmarks(books)
+        try store.saveBookmarks([books[1]])
+        XCTAssertEqual(try store.bookmarks(), [books[1]])
+    }
+
+    func testBackupIncludesUnreadableBookmarksAndKeepsOlderOnes() throws {
+        try store.saveBookmarks(books)
+        try store.backUp(now: start)
+        for (index, damage) in damagedBookmarks.enumerated() {
+            let before = try damageBookmarks(damage)
+            // Long after the first one would have gone, as it is the last with the whole list.
+            try store.backUp(now: start.addingTimeInterval(Double(60 + index) * 86400))
+            XCTAssertEqual(store.listBackups().count, index + 2, damage)
+            let newest = try XCTUnwrap(store.listBackups().first).url
+            XCTAssertEqual(try sqlite(bookmarkRow, in: newest), before, damage)
+            try store.trade(with: store.prepare(newest))
+            store = try Store(url: url)
+            XCTAssertEqual(try sqlite(bookmarkRow), before, damage)
+            try sqlite("DELETE FROM bookmarks")
+        }
+        let oldest = try XCTUnwrap(store.listBackups().last).url
+        try store.trade(with: store.prepare(oldest))
+        store = try Store(url: url)
+        XCTAssertEqual(try store.bookmarks(), books)
+    }
+
+    @MainActor func testAppReportsUnreadableBookmarksAndRefusesToChangeThem() throws {
+        let before = try damageBookmarks(damagedBookmarks[0])
+        _ = NSApplication.shared
+        let app = App(), suite = UUID().uuidString
+        app.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        app.store = store
+        var alerts = 0
+        app.alert = { _ in alerts += 1 }
+        addTeardownBlock { @MainActor in
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            app.panels.forEach { $0.orderOut(nil) }
+        }
+        let menu = NSMenu()
+        app.menuNeedsUpdate(menu)
+        XCTAssertNotNil(menu.item(withTitle: "Bookmarks Could Not Be Read"))
+        app.saveBookmarks([Bookmark(name: "New", accent: .sky)])
+        XCTAssertEqual(alerts, 1)
+        XCTAssertEqual(app.bookmarks, [])
+        XCTAssertEqual(try sqlite(bookmarkRow), before)
+
+        // The list may be fine and only the reading of it have failed. What the app shows is then still not the list.
+        try sqlite("DELETE FROM bookmarks")
+        try store.saveBookmarks(books)
+        app.saveBookmarks([Bookmark(name: "New", accent: .sky)])
+        XCTAssertEqual(alerts, 2)
+        XCTAssertEqual(try store.bookmarks(), books)
+
+        app.store = try Store(url: url)
+        XCTAssertEqual(app.bookmarks, books)
+        app.menuNeedsUpdate(menu)
+        XCTAssertNil(menu.item(withTitle: "Bookmarks Could Not Be Read"))
+        app.saveBookmarks([books[1]])
+        XCTAssertEqual(alerts, 2)
+        XCTAssertEqual(try store.bookmarks(), [books[1]])
+    }
+
     func testAlertsOfUnreadableNotesStay() {
         let kept = Due(note: UUID(), item: nil, date: .now.addingTimeInterval(600), words: "")
         let gone = Due(note: UUID(), item: UUID(), date: .now.addingTimeInterval(600), words: "")

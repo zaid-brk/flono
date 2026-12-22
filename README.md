@@ -61,7 +61,7 @@ A reminder can repeat daily, weekly, monthly or on a schedule of your own. Check
 - Flono backs up all notes once a day in `~/Library/Application Support/FloatingNotes/Backups` and normally removes copies older than 30 days. A note you deleted for good can stay in the backups until they go. The backups are on the same disk, so they do not replace a backup of the Mac.
 - Choose Restore Backup in the menu bar to go back to one. If a restore cannot check the current notes file, it first keeps a copy named Set Aside in the Backups folder. Flono never removes that copy, and Restore Backup does not list it.
 - If Flono cannot open its notes file at all, move `~/Library/Application Support/FloatingNotes/notes.sqlite` somewhere else, open Flono and choose Restore Backup.
-- If only some notes cannot be read, Flono says so once at launch, and its menu shows a line such as 1 Note Could Not Be Read. It leaves those notes in the file as they are and includes them in new backups. While any exist, it keeps every backup and every unused image.
+- If only some notes cannot be read, Flono says so once at launch, and its menu shows a line such as 1 Note Could Not Be Read. It leaves those notes in the file as they are and includes them in new backups. While any exist, it keeps every backup and every unused image. If the bookmarks cannot be read, the menu says so. Flono then leaves the list as it is, does not let you change it and keeps every backup. To get the bookmarks back, choose Restore Backup and pick a day when they still worked. That brings the notes from that day back too.
 
 Notes are not encrypted, and locking is still planned. Keep passwords and other sensitive content elsewhere.
 

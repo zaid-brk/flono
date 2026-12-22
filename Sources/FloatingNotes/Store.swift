@@ -505,8 +505,8 @@ final class Store {
     }
 
     /// Copies the whole library, once a day unless asked for now. The copy gets its name only after it was
-    /// opened and checked, and only then do backups older than 30 days go. They stay while a note cannot be read,
-    /// as an old one may be the last to have it whole.
+    /// opened and checked, and only then do backups older than 30 days go. They stay while a note or the bookmarks
+    /// cannot be read, as an old one may be the last to have them whole.
     func backUp(always: Bool = false, now: Date = .now) throws {
         try backupQueue.sync { try copyLibrary(always, now) }
     }
@@ -626,10 +626,11 @@ final class Store {
     }
 
     /// Reads everything once. The search index is left out, since it can be built again.
-    /// Notes that cannot be decoded are no damage to the file, so they are only counted.
+    /// Notes or bookmarks that cannot be decoded are no damage to the file, so they are only counted.
     @discardableResult func check() throws -> Int {
         _ = try load()
-        _ = try bookmarks()
+        var lost = 0
+        do { _ = try bookmarks() } catch is DecodingError { lost = 1 }
         try queue.sync {
             for table in ["notes", "images", "versions", "bookmarks", "audio"] {
                 var result = ""
@@ -639,7 +640,7 @@ final class Store {
                 guard result == "ok" else { throw StorageError(message: "The notes file is damaged.") }
             }
         }
-        return unreadable.count
+        return unreadable.count + lost
     }
 
     /// A checked copy of a backup next to the library, ready to take its place.
@@ -759,14 +760,22 @@ final class Store {
 }
 
 extension Store {
+    static let bookmarksUnread = StorageError(message: "Your bookmarks could not be read, so they were left as they are.")
+
+    /// The saved list, or nil when none was saved yet. Throws a DecodingError when there is one this build cannot read.
+    private func savedBookmarks() throws -> [Bookmark]? {
+        var result: [Bookmark]?
+        try execute("SELECT document FROM bookmarks WHERE id = 'library'") { stmt in
+            // An empty value has no bytes to point at.
+            let data = sqlite3_column_blob(stmt, 0).map { Data(bytes: $0, count: Int(sqlite3_column_bytes(stmt, 0))) }
+            result = try JSONDecoder().decode([Bookmark].self, from: data ?? Data())
+        }
+        return result
+    }
+
     func bookmarks() throws -> [Bookmark] {
         try queue.sync {
-            var result: [Bookmark]?
-            try execute("SELECT document FROM bookmarks WHERE id = 'library'") { stmt in
-                guard let bytes = sqlite3_column_blob(stmt, 0) else { throw self.failure }
-                result = try JSONDecoder().decode([Bookmark].self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0))))
-            }
-            if let result { return result }
+            if let result = try savedBookmarks() { return result }
             let used = Set(try notes().compactMap(\.bookmarkID))
             return Accent.allCases.compactMap(Bookmark.legacy).filter { used.contains($0.id) }
         }
@@ -774,6 +783,7 @@ extension Store {
 
     func saveBookmarks(_ values: [Bookmark]) throws {
         try queue.sync {
+            do { _ = try savedBookmarks() } catch is DecodingError { throw Self.bookmarksUnread }
             try saving {
                 try transaction {
                     try execute("INSERT OR REPLACE INTO bookmarks VALUES (?, ?)", text: "library", data: JSONEncoder().encode(values))

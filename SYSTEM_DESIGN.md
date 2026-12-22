@@ -66,9 +66,9 @@ Notes and their data are in `~/Library/Application Support/FloatingNotes`: `note
 
 Edits save after a short delay, and on hide, close and quit. A note and its searchable text are committed together. A failed save is never dismissed as successful: the work is kept for retry.
 
-### Notes that cannot be read
+### Notes and bookmarks that cannot be read
 
-They stay in the file as they are, and nothing is saved over them. Flono reports them, and backups include them. While any exist, no backup and no unused image is removed, because an old backup may hold the last good copy and the image IDs may be lost.
+They stay in the file as they are, and nothing is saved over them. Flono reports them, and backups include them. The same goes for a bookmark list that cannot be read: bookmarks cannot be changed until it can, and no backup is removed. While any exist, no backup and no unused image is removed, because an old backup may hold the last good copy and the image IDs may be lost.
 
 ### History and deletion
 

@@ -14,7 +14,9 @@ final class App: NSObject, NSApplicationDelegate {
     var status: NSStatusItem!
     var store: Store! {
         didSet {
-            bookmarks = (try? store.bookmarks()) ?? []
+            let saved = try? store.bookmarks()
+            bookmarks = saved ?? []
+            bookmarksUnread = saved == nil
             screenshotReader = Reader()
             answers = AnswerBook(directory: store.url.deletingLastPathComponent())
             screenshots?.stop()
@@ -37,6 +39,8 @@ final class App: NSObject, NSApplicationDelegate {
     weak var embedded: Panel?
     var libraryRefresh: Timer?
     var bookmarks = [Bookmark]()
+    /// The list above is empty because it could not be read, so it must not be saved.
+    var bookmarksUnread = false
     weak var lastFocused: Panel?
     let list = NotesList()
     private let reader = Reader()
@@ -163,7 +167,8 @@ final class App: NSObject, NSApplicationDelegate {
             status.menu?.delegate = self
             NSApp.servicesProvider = self
             // Once, as the menu goes on saying it.
-            if unreadable > 0 { notice(unreadable == 1 ? "1 note could not be read" : "\(unreadable) notes could not be read") }
+            let lost = (bookmarksUnread ? ["Bookmarks"] : []) + (unreadable > 0 ? [unreadable == 1 ? "1 note" : "\(unreadable) notes"] : [])
+            if !lost.isEmpty { notice(lost.joined(separator: " and ") + " could not be read") }
             if testing, smokeDirectory == nil { toggle() }
             let choice = Binding(rawValue: defaults.string(forKey: "shortcut") ?? "") ?? .control
             if !CommandLine.arguments.contains("--smoke-test") {
@@ -899,6 +904,7 @@ extension App: NSMenuDelegate {
             menu.addItem(withTitle: "Double Control needs Accessibility. Choose a shortcut above.", action: nil, keyEquivalent: "")
         }
         menu.addItem(.separator())
+        if bookmarksUnread { menu.addItem(withTitle: "Bookmarks Could Not Be Read", action: nil, keyEquivalent: "") }
         do {
             let notes = try savedNotes(), unreadable = store.unreadable.count
             if unreadable > 0 {
