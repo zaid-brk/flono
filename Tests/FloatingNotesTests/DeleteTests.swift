@@ -4,10 +4,13 @@ import XCTest
 @testable import FloatingNotes
 
 final class DeleteTests: XCTestCase {
-    private let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    private var url: URL { folder.appending(path: "notes.sqlite") }
+
+    override func setUpWithError() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
 
     override func tearDown() {
-        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: folder)
         super.tearDown()
     }
 
