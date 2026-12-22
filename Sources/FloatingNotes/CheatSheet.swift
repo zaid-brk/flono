@@ -263,8 +263,8 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
     }
 
     @objc func dismiss() {
-        let searching = isKeyWindow
+        // First, or macOS picks the next window with the keyboard itself.
+        if isKeyWindow { done?() }
         orderOut(nil)
-        if searching { done?() }
     }
 }
