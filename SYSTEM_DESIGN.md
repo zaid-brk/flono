@@ -54,7 +54,7 @@ Swift and AppKit for the whole interface, in one menu bar process with no Dock i
 
 ## Storage
 
-Everything is in `~/Library/Application Support/FloatingNotes`: `notes.sqlite`, `PullAnswers.json` with remembered phrases, `ScreenshotIndex.json` with the text of the chosen screenshots folder, `Backups`, and a `lock` file that keeps a second copy of the app out. Backups cover the database, not the two JSON files. Nothing is encrypted.
+Notes and their data are in `~/Library/Application Support/FloatingNotes`: `notes.sqlite`, `PullAnswers.json` with remembered phrases, `ScreenshotIndex.json` with the text of the chosen screenshots folder, `Backups`, and a `lock` file that keeps a second copy of the app out. Backups cover the database, not the two JSON files. Settings such as the tint, shortcuts and last window frame are in the app's macOS preferences. Nothing is encrypted.
 
 - A note has an ID, draft or saved status, optional title, edit time, pinned and archived flags, deletion date, accent, optional bookmark, optional capture source and a list of lowercase tags. Bookmarks, with their color and parent, are stored together as one list in the `bookmarks` table.
 - Text is stored as plain text, with bullets and checklist boxes as characters in it. Bold ranges, headings and stable checklist item IDs are beside it in a versioned `format` field, which plain notes do not have.
@@ -72,7 +72,7 @@ They stay in the file as they are, and nothing is saved over them. Flono reports
 
 ### History and deletion
 
-- Before an edit overwrites a saved note, the old state becomes a version if the last edit was a minute ago or the last version ten minutes ago. Versions last 30 days, or until the note is erased. Restoring one creates a new revision. Damaged history never stops a save.
+- Before an edit overwrites a saved note, the old state becomes a version if the note has none yet, the last edit was at least a minute ago, or the last version at least ten minutes ago. Versions last 30 days, or until the note is erased. Restoring one creates a new revision. Damaged history never stops a save.
 - Deleted notes leave search and lose their reminders. They can be restored or erased for 30 days, then go. Older backups can still hold them.
 
 ### Backups
@@ -88,7 +88,7 @@ Quick Capture creates a separate saved note without restoring other windows. A s
 
 Text asks for Accessibility only on use. It reads the focused selection and checks its ancestors for a secure field and the containing web page. Area asks for screen access only after a valid drag. ScreenCaptureKit takes one frame of the rectangle at the display's scale. The image and note are committed together, then Vision reads the words and refreshes an open search.
 
-A capture source holds the time, app name and bundle ID, window title and web or file URL. Each screenshot has its own. A link is stored only when the focused window matches the crop's owner and frame. A missing link never blocks saving. The source is kept out of the title, text, OCR and answers, and opens only when the user asks.
+A capture source holds the time, app name and bundle ID, window title and web or file URL. Each screenshot has its own. A screenshot gets a link only when the focused window matches the crop's owner and frame, and a region spanning windows can have no single source. A text capture takes the link of the page or document it came from, when the app gives one. A missing link never blocks saving. The source is kept out of the title, text, OCR and answers, and opens only when the user asks.
 
 ## Search
 
@@ -97,6 +97,7 @@ SQLite FTS5 covers the title, text and image words of saved notes, archived ones
 - Order: exact title, title that starts with the search, title that contains it, text that contains it as a phrase, then notes with the words apart. Pins do not matter. A word in an image counts for less than one in the text.
 - A word matches the start of words. It also matches inside words when there are fewer than eight results, or always in scripts such as Arabic and Chinese.
 - Typos are tried only when nothing matches: one wrong letter from four letters up, two from eight, with the first letter right.
+- Search does not understand synonyms.
 - More than six words match only the start of words and skip typos.
 - The library uses the same search within the selected bookmark and also checks the open note as it is typed.
 - If the index cannot be used, search reads the notes themselves. A damaged index is dropped so that saving works, and the next launch builds a new one. If SQLite cannot drop it, search keeps reading the notes and the old words stay in the file.
@@ -121,11 +122,11 @@ A reminder belongs to a note and optionally to a checklist item. It counts while
 
 - After every change, at launch, after sleep and once an hour, Flono compares the alerts macOS holds with the reminders that count, then adds and cancels the difference. macOS delivers alerts also when Flono is not running.
 - An alert is named after its note, item and time. That prevents duplicates and tells a click where to go. Its text is generic. Alerts for a note that cannot be read are kept.
-- Permission is asked on first use. Overdue and upcoming reminders show in the menu without it. One that fell due while notifications were off is not alerted later.
+- Permission is asked on first use. Overdue and upcoming reminders show in the menu without it, and overdue ones stay until the item is checked or the reminder is cleared. One that fell due while notifications were off is not alerted later.
 - A one-time reminder is a moment in time and does not move with the time zone.
 - A repeating one stores its rule, its start, the round to be done and, once that is done, the next round. These are clock times without a zone, so 9:00 stays 9:00. Rounds count from the start, which brings a monthly reminder back to the 31st after a short month. A time skipped in spring comes an hour later. Missed rounds count as one, the latest.
 - Checking a repeating item ends only that round, and its box opens at the next. Unchecking it before then brings the round back. A new round does not count as an edit. For a whole note, unchecking all items each round is a choice and is off at first. Items with their own repeating reminder are left out.
-- macOS holds at most 64 alerts. Flono queues the current round and the next eight of each repeating reminder within that limit. Boxes that should have opened while it was closed open at the next launch.
+- Flono queues at most 64 alerts, because macOS may keep no more. Every reminder gets its next alert first. The rest go to later rounds of repeating ones, up to eight each. Boxes that should have opened while it was closed open at the next launch.
 
 ## Planned: locked notes
 

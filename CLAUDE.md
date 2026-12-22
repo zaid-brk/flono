@@ -6,7 +6,7 @@ Read [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) before changing behavior. [README.md](
 
 ## Rules
 
-- A wrong answer in Pull is worse than none, and no right answer may be lost. Change Pull in small steps and score it before and after.
+- A wrong answer in Pull is worse than none, and no right answer may be lost. Change Pull in small steps and score it before and after. The fix for #76 was tried and closed on purpose. Do not retry it without asking.
 - Never lose or overwrite something that cannot be read. Leave it as it is, report it, and include it in backups.
 - Everything stays on the Mac. No accounts, network calls, clipboard watching or cloud fallback.
 - Swift and AppKit only. Add a dependency only when something measured forces it.
@@ -30,7 +30,7 @@ To check the running app, use the separate QA build:
 ".build/Flono Capture QA.app/Contents/MacOS/Flono" --smoke-test
 ```
 
-- Tests that use the screen, mouse or keyboard may run without asking. Say when a hands-off stretch starts and ends. Window and focus tests fail or hang while the Mac is locked.
+- Tests that use the screen, mouse or keyboard may run without asking (Zaid, 2026-12-19). Say when a hands-off stretch starts and ends. Window and focus tests fail or hang while the Mac is locked.
 - Tests and manual checks use temporary libraries. Never write to `~/Library/Application Support/FloatingNotes`. Never run the installed app for QA.
 - GitGuardian flags made-up passwords. Avoid `Password: ...` lines in new test notes.
 - Pull's larger question sets, scoring and speed scripts are in `../flono-qa-tools/pull` beside the main checkout, outside git for the same reason. Run `sh ../flono-qa-tools/pull/score.sh <worktree> quiet`.

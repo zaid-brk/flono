@@ -18,7 +18,7 @@ Press Command-/ in a note for a cheat sheet of every shortcut. Command-F searche
 
 ## Notes
 
-- Double Control shows or hides your floating notes. Command-N opens another. The note icon in the menu bar does the same without a shortcut.
+- Double Control shows or hides your floating notes. Command-N opens another. The menu under the note icon in the menu bar has Show Notes and New Note too.
 - Command-S saves and closes a floating note. In the library it saves the note and leaves it open. Closing an unfinished draft in a floating window offers Save, Discard and Cancel. The library saves it without asking.
 - Double-click the top of a note, or press Command-M, to collapse it to a strip.
 - Background Tint in the menu bar sets the default color, and right-clicking a note gives it its own. Background Opacity sets how much shows through. Notes follow the system light or dark appearance.
