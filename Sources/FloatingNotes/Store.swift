@@ -484,6 +484,7 @@ final class Store {
 
     var backups: URL { url.deletingLastPathComponent().appending(path: "Backups") }
 
+    private static let asideName = "Set Aside "
     private static let stamp: DateFormatter = {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
@@ -509,6 +510,13 @@ final class Store {
     /// cannot be read, as an old one may be the last to have them whole.
     func backUp(always: Bool = false, now: Date = .now) throws {
         try backupQueue.sync { try copyLibrary(always, now) }
+    }
+
+    /// Whether a copy may stay longer than 30 days: see `backUp`, and a copy that was set aside always stays.
+    var keepsOldCopies: Bool {
+        if !unreadable.isEmpty || (try? bookmarks()) == nil { return true }
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: backups.path)) ?? []
+        return files.contains { $0.hasPrefix(Self.asideName) }
     }
 
     /// One at a time, as they share the name of the unfinished copy.
@@ -617,7 +625,7 @@ final class Store {
     func setAside(now: Date = .now) throws {
         let files = FileManager.default
         try files.createDirectory(at: backups, withIntermediateDirectories: true)
-        let file = backups.appending(path: "Set Aside " + Self.stamp.string(from: now) + ".sqlite")
+        let file = backups.appending(path: Self.asideName + Self.stamp.string(from: now) + ".sqlite")
         try queue.sync {
             try files.copyItem(at: url, to: file)
             let journal = url.path + "-journal"

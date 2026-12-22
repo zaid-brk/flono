@@ -112,6 +112,13 @@ final class UnreadableTests: XCTestCase {
         XCTAssertEqual(store.listBackups().count, 2)
     }
 
+    func testUnreadableNotesKeepOldCopies() throws {
+        XCTAssertFalse(store.keepsOldCopies)
+        _ = try fixture([brokenJSON])
+        _ = try store.load()
+        XCTAssertTrue(store.keepsOldCopies)
+    }
+
     func testCleanupKeepsImagesWhileANoteIsUnreadable() throws {
         for damage in ["x''", "substr(document, 1, 20)"] {
             let image = UUID(), unused = UUID()

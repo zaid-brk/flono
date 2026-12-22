@@ -4,10 +4,13 @@ import XCTest
 @testable import FloatingNotes
 
 final class DeleteTests: XCTestCase {
-    private let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    private var url: URL { folder.appending(path: "notes.sqlite") }
+
+    override func setUpWithError() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
 
     override func tearDown() {
-        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: folder)
         super.tearDown()
     }
 
@@ -165,7 +168,7 @@ final class DeleteTests: XCTestCase {
 
     @MainActor func testEraseTakesTheSelectedRowAndDeleteAllIgnoresTheFilter() throws {
         let app = try launch([gone("First", days: 1), gone("Second", days: 2), gone("Third", days: 3)])
-        app.confirm = { _ in true }
+        app.confirm = { _, _ in true }
         app.showDeleted()
         app.list.filter.currentEditor()?.doCommand(by: #selector(NSResponder.moveDown(_:)))
         app.list.eraseButton.performClick(nil)
@@ -269,11 +272,26 @@ final class DeleteTests: XCTestCase {
         XCTAssertEqual(try app.store.load().count, 3)
     }
 
+    @MainActor func testPermanentDeletionSaysHowLongBackupsKeepACopy() throws {
+        let app = try launch([gone("First", days: 1)])
+        var said = [String]()
+        app.confirm = { said.append($1); return false }
+        app.showDeleted()
+        app.list.eraseButton.performClick(nil)
+        app.backupFailed = true
+        app.list.eraseButton.performClick(nil)
+        app.backupFailed = false
+        try app.store.setAside()
+        app.list.eraseButton.performClick(nil)
+        let longer = "You can't undo this. Backups can keep a copy for longer than 30 days."
+        XCTAssertEqual(said, ["You can't undo this. Backups can keep a copy for up to 30 days.", longer, longer])
+    }
+
     @MainActor func testPermanentDeletionAsksAndLeavesNoText() throws {
         let app = try launch([gone("First", days: 1), gone("Second", days: 2), gone("Third", days: 3)])
         var asked = [String]()
         var answer = false
-        app.confirm = { asked.append($0); return answer }
+        app.confirm = { question, _ in asked.append(question); return answer }
         app.showDeleted()
         app.list.eraseButton.performClick(nil)
         XCTAssertEqual(try app.store.load().count, 3)
