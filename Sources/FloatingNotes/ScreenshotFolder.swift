@@ -78,18 +78,28 @@ struct Screenshot: Codable, Equatable {
 }
 
 @MainActor final class ScreenshotFolder {
-    private struct Cache: Codable {
+    private struct Cache: Codable, Equatable {
         let root: URL
         var paused: Bool
         var files: [Screenshot]
+        /// Every read gets a new id, so equal ids mean equal words without comparing them all.
+        static func == (a: Cache, b: Cache) -> Bool {
+            a.root == b.root && a.paused == b.paused && a.files.map(\.id) == b.files.map(\.id)
+        }
     }
+    private struct Stamp: Equatable { let modified: Date, size: Int }
     private let location: URL
     private var cache: Cache?
+    /// The index as it is on disk.
+    private var written: Cache?
+    /// Images that could not be read, as they were then. Not stored, so each launch tries them once more.
+    private var failed = [URL: Stamp]()
     private var generation = UUID()
     private var timer: Timer?
     private var scanning = false
     private(set) var status = ""
     var changed: (() -> Void)?
+    var recognize: @Sendable (URL) -> Screenshot? = { Screenshot.recognize($0) }
     var root: URL? { cache?.root }
     var paused: Bool { cache?.paused == true }
     var files: [Screenshot] { paused ? [] : cache?.files ?? [] }
@@ -97,18 +107,22 @@ struct Screenshot: Codable, Equatable {
         location = directory.appendingPathComponent("ScreenshotIndex.json")
         if let bytes = try? Data(contentsOf: location) {
             cache = try? JSONDecoder().decode(Cache.self, from: bytes)
+            written = cache
             if paused { status = "Paused" }
         }
     }
     private func persist() {
+        if cache != nil, cache == written { return }
         do {
             if let cache { try JSONEncoder().encode(cache).write(to: location, options: .atomic) }
             else if FileManager.default.fileExists(atPath: location.path) { try FileManager.default.removeItem(at: location) }
+            written = cache
         } catch { status = "Could not update screenshot index" }
     }
     func connect(_ url: URL) {
         stop()
         cache = Cache(root: url.resolvingSymlinksInPath(), paused: false, files: [])
+        failed = [:]
         persist()
         start()
     }
@@ -152,47 +166,51 @@ struct Screenshot: Codable, Equatable {
     func scan() {
         guard let root, !paused, !scanning else { return }
         scanning = true
-        let token = generation, old = files
+        let token = generation, old = files, recognize = recognize
         status = "Checking screenshots"
         Task { [weak self] in
             let scanned = await Task.detached(priority: .utility) {
                 try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
-                    .compactMap { url -> URL? in
+                    .compactMap { url -> (URL, Stamp)? in
                         guard ["png", "jpg", "jpeg", "heic"].contains(url.pathExtension.lowercased()),
-                              Screenshot.attributes(url) != nil else { return nil }
+                              let (date, bytes) = Screenshot.attributes(url) else { return nil }
                         let file = url.resolvingSymlinksInPath()
                         guard file.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path else { return nil }
-                        return file
+                        return (file, Stamp(modified: date, size: bytes))
                     }
             }.value
             guard let self, token == generation else { return }
             defer { if token == generation { scanning = false } }
-            guard let urls = scanned else {
+            guard let scanned else {
                 status = "Folder unavailable"
                 cache?.files = []
                 changed?()
                 return
             }
-            let paths = Set(urls)
+            let urls = scanned.map(\.0), paths = Set(urls)
             let keep = await Task.detached(priority: .utility) { old.filter { paths.contains($0.file) && $0.available } }.value
             guard token == generation else { return }
             let known = Set(keep.map(\.file))
             cache?.files = keep
             if old.count != keep.count { changed?() }
-            var done = keep.count
-            for url in urls where !known.contains(url) {
+            // Stamps come from the listing, before the read, so a file that changes during it is tried again.
+            let stamps = Dictionary(scanned, uniquingKeysWith: { first, _ in first })
+            failed = failed.filter { stamps[$0.key] == $0.value }
+            let pending = urls.filter { !known.contains($0) && self.failed[$0] == nil }
+            var done = urls.count - pending.count
+            for url in pending {
                 status = "Reading \(done + 1) of \(urls.count)"
-                let shot = await Task.detached(priority: .utility) { Screenshot.recognize(url) }.value
+                let shot = await Task.detached(priority: .utility) { recognize(url) }.value
                 guard token == generation else { return }
                 done += 1
                 if let shot {
                     cache?.files.append(shot)
                     changed?()
                     if done % 20 == 0 { persist() }
-                }
+                } else if FileManager.default.fileExists(atPath: url.path) { failed[url] = stamps[url] }
             }
             status = "\(files.count) screenshots" + (files.count < urls.count ? " · \(urls.count - files.count) unreadable" : "")
-            if old.count != keep.count || urls.count != known.count { persist() }
+            persist()
         }
     }
 }
