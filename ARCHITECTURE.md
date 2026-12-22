@@ -1,8 +1,10 @@
 # Flono for macOS
 
+This is the preliminary plan. [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) supersedes it.
+
 ## Goals and components
 
-**Goal:** preserve the thought and the user's place in the underlying app. Prefer a native macOS app with a small menu bar entry, SwiftUI content and an AppKit panel controller. Keep the shortcut configurable and detect conflicts. Use a registered shortcut without recording general keyboard input.
+**Goal:** preserve the thought and the user's place in the underlying app. Prefer a native macOS app with a small menu bar entry, AppKit windows and a panel controller. Keep the shortcut configurable and detect conflicts. Use a registered shortcut without recording general keyboard input.
 
 The panel controller tracks visibility, active display, previous application and last focused control. Handle Spaces, full-screen windows, display removal and multiple monitors explicitly. Floating over protected system surfaces cannot be guaranteed. Keep a menu bar fallback if shortcut registration fails.
 
