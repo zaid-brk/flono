@@ -83,6 +83,13 @@ final class AnswerTests: XCTestCase {
         XCTAssertEqual(try ask("launch date").first?.answer, "Dec 2")
     }
 
+    func testTheLineThatReplacesAValueIsTheAnswer() throws {
+        try add("Apartment", "Apartment rent: $1,450\nRent is now $1,525")
+        try add("Gym", "Gym locker combo: 12-30-8\nLocker combo changed to 28-5-19")
+        XCTAssertEqual(try ask("apartment rent").compactMap(\.answer), ["$1,525"])
+        XCTAssertEqual(try ask("gym locker combo").compactMap(\.answer), ["28-5-19"])
+    }
+
     func testNewInATitleIsNotAChange() throws {
         try add("New York trip", "hotel confirmation 4471902")
         try add("Boston", "hotel confirmation 8820417")
@@ -177,8 +184,7 @@ final class AnswerTests: XCTestCase {
             ("bio exam", "Biology\nExam: March 14", "March 14"), ("ins policy", "Insurance\nPolicy: HL-5529", "HL-5529"), ("apartment rent", "Apartment\n\nRent: $1,850", "$1,850"),
             ("hotel reference", "Booking references Rome\nHotel: 5512", "5512"), ("printer serial", "Printer\nSerial: MAR-07", "MAR-07"),
             ("dentist appointment", "Dentist\nAppointment: Feb 9\nBalance: $88\nNow $44", "Feb 9"), ("dentist appointment", "Dentist\nAppointment: Feb 9\nUpdated Jan 6", "Feb 9"),
-            ("mom birthday", "Mom\nBirthday: June 4\nChanged number Jan 6", "June 4"), ("lease expires", "Lease\nExpires: July 31, 2027\nStarting Aug 1, 2026", "July 31, 2027"),
-            ("apartment rent", "Apartment\nApartment rent: $1,450\nRent is now $1,525", "$1,525"), ("gym locker combo", "Gym\nGym locker combo: 12-30-8\nLocker combo changed to 28-5-19", "28-5-19"), ("lab phone", "Laboratory\nPhone: 555-018-7711", "555-018-7711"),
+            ("mom birthday", "Mom\nBirthday: June 4\nChanged number Jan 6", "June 4"), ("lease expires", "Lease\nExpires: July 31, 2027\nStarting Aug 1, 2026", "July 31, 2027"), ("lab phone", "Laboratory\nPhone: 555-018-7711", "555-018-7711"),
         ] { XCTAssertEqual(facts(query, text).filter(\.isAnswer).map(\.value), [value], "\(query): \(text)") }
         for (query, text) in [("doctor number", "Google doc\nNumber: 4471"), ("dentist appointment", "Dentist\nAppointment: Feb 9\nMoved to Feb 16"),
                               ("dentist appointment", "Dentist\n- Appointment: Feb 9\n- Changed: Feb 16"),
