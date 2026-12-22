@@ -161,6 +161,24 @@ final class AnswerTests: XCTestCase {
         XCTAssertFalse(facts("door code", "front door code 4411 and back door code 7782").contains(where: \.isAnswer))
     }
 
+    func testTheFirstLineOfAShortNoteSaysWhatTheNextIsAbout() throws {
+        let trip = "Flight AA 1932\nConfirmation: KX72QP\nDeparts Jan 4, 7:15am"
+        try add("", trip)
+        XCTAssertEqual(try ask("flight confirmation").map(\.answer), ["KX72QP"])
+        XCTAssertEqual(facts("flight confirmation", trip + "\nCall mom").filter(\.isAnswer), [])
+        XCTAssertEqual(facts("flight confirmation", trip + "\nSeat 12A\nGate 4\nBag 2\nRow 9").filter(\.isAnswer), [])
+        for (query, text) in [("dentist balance", "Dentist 555-018-2207\nBalance: $412.00"), ("garage code", "Garage 7730\nCode: 1958"),
+                              ("flight confirmation", "Flight AA 1932\nConfirmation: KX72QP or ZZ9PQR")] {
+            XCTAssertEqual(facts(query, text).filter(\.isAnswer), [], text)
+        }
+        // These were answered before.
+        for (query, text, value) in [
+            ("garage code", "Garage code\n7730", "7730"), ("home wifi password", "Home wifi\nPassword: tidal-Fox-402", "tidal-Fox-402"),
+            ("home wifi password", "Home wifi\nNetwork: Nimbus / password tidal-Fox-402", "tidal-Fox-402"), ("when dentist", "Dentist\nDate: Feb 9", "Feb 9"),
+            ("dentist phone", "Monday\nDentist phone: 555-018-2207 after 9", "555-018-2207"), ("car insurance policy", "Car insurance\nPolicy number: HL-5529", "HL-5529"),
+        ] { XCTAssertEqual(facts(query, text).first.map { $0.isAnswer ? $0.value : "unsure" }, value, text) }
+    }
+
     func testALineWithoutAValueIsNoAnswer() throws {
         try add("", "toner is TN-760")
         try add("", "replaced the toner")

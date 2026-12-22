@@ -128,6 +128,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
     let changes = Set(Asked.changes.compactMap(vocabulary.known)), moves = Set(Asked.moves.compactMap(vocabulary.known))
     var found = [(fact: Fact, score: Double, isNews: Bool)]()
     var promising = [(index: Int, anywhere: [Double], score: Double)]()
+    var headed = [Fact]()
     for (index, note) in notes.enumerated() {
         let anywhere = tables.indices.map { meets($0, note.words) }
         let score = zip(weights, anywhere).reduce(0) { $0 + $1.0 * $1.1 }
@@ -158,6 +159,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
                     if max(inClause[i], above, inLines[number][i], title[i]) < 0.6 { isNear = false }
                     if max(inClause[i], above, inLines[number][i]) >= 0.6 { isSaid = true }
                 }
+                let isNamed = asked.terms.indices.allSatisfy { Asked.generic.contains(asked.terms[$0]) || inLines[number][$0] >= 0.6 }
                 let said = clause.pieces.map { terms($0.words) }, (last, isTied) = anchor(clause, said, asked)
                 let value = answer(in: clause, of: line.text, asked, hasLabel: hasLabel && inLines[number - 1].contains { $0 > 0 }, said: said, last: last)
                 // In "sertraline 50mg, refill thru March, rx 8802146" the first number is not what "sertraline refill" asks for.
@@ -182,7 +184,14 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
                     }
                 }
                 let text = (line.text as NSString).substring(with: place)
-                let isAnswer = isNear && fits && hasCode && isOwn && !isOthers && place.length > 0 && !isUnsure && !isTied && (isSaid || asked.shape?.isDistinct == true)
+                let isCertain = fits && hasCode && isOwn && !isOthers && place.length > 0 && !isUnsure && !isTied && (isSaid || asked.shape?.isDistinct == true)
+                // Under the first line of a short note, "Number: 4471 for the photo shop" needs more than a word from above.
+                let isUnder = number == 1 && part == 0 && note.isShort && !isNamed && clause.text.contains(":")
+                let isHeaded = isUnder && isCertain && speaks(note, for: place, asked, vocabulary.words)
+                let isAnswer = isNear && isCertain && (!isUnder || isHeaded)
+                if isHeaded, !isNear, names(note.lines[0].text, asked) {
+                    headed.append(Fact(value: text, line: line.text, range: place, start: line.start, note: index, image: nil, isAnswer: true))
+                }
                 score = score / whole + (fits ? 0.25 : 0) + (value.isNext ? 0.1 : 0) + (value.isExact ? 0.1 : 0) - (isOthers ? 0.15 : 0)
                 found.append((Fact(value: text, line: line.text, range: place, start: line.start, note: index, image: line.image, isAnswer: isAnswer), score,
                               fits && isSaid && !value.isWhole && covered >= 0.5 && (isMoved || isReplaced || clause.words.contains(where: changes.contains))))
@@ -215,8 +224,38 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
     if let top = best.first(where: \.fact.isAnswer)?.score {
         for i in best.indices where best[i].score < top - 0.12 { best[i].fact.isAnswer = false }
     }
+    // "Flight AA 1932" speaks for the line under it only when no other note could be meant.
+    if headed.count == 1, !best.contains(where: { $0.fact.isAnswer || $0.isNews }),
+       notes.filter({ note in tables.indices.allSatisfy { Asked.generic.contains(asked.terms[$0]) || meets($0, note.words) >= 0.6 } }).count == 1,
+       let at = best.firstIndex(where: { $0.fact.note == headed[0].note && $0.fact.start == headed[0].start }) {
+        best[at].fact = headed[0]
+        best.insert(best.remove(at: at), at: 0)
+    }
     let shown = best.prefix(limit).map(\.fact)
     return shown.filter(\.isAnswer) + shown.filter { !$0.isAnswer }
+}
+
+/// Whether the second line of a short note, such as "Confirmation: KX72QP", belongs to the first.
+/// Its label may hold only words that were asked for, its value stands alone, and nothing after it starts another subject.
+private func speaks(_ note: Parts, for value: NSRange, _ asked: Asked, _ vocabulary: [String]) -> Bool {
+    let first = note.lines[0], line = note.lines[1], text = line.text as NSString, colon = text.range(of: ":").location
+    guard line.start == first.start + first.text.utf16.count + 1, !first.text.contains(where: { ":=,".contains($0) }), value.location > colon,
+          !note.lines.contains(where: \.isListed), !note.lines.dropFirst(2).contains(where: \.isLabel) else { return false }
+    // A part of a word or a typo is not enough here: "car" is not "Carpet".
+    func isSame(_ a: String, _ b: String) -> Bool { strength(a, word: b, isKnown: true) >= 0.85 }
+    let label = split(text.substring(to: colon)), above = first.words.map { vocabulary[$0] }
+    guard !label.isEmpty, label.allSatisfy({ word in Asked.generic.contains(word) || asked.names(word) || asked.words.contains { isSame($0, word) } }),
+          asked.terms.allSatisfy({ term in Asked.generic.contains(term) || (above + label).contains { isSame(term, $0) } }),
+          !note.lines.dropFirst(2).contains(where: { $0.words.contains { word in label.contains { isSame($0, vocabulary[word]) } } }) else { return false }
+    let before = text.substring(with: NSRange(location: colon + 1, length: value.location - colon - 1)), after = text.substring(from: value.upperBound)
+    // A date may go on with its time.
+    return split(before).isEmpty && split(after).allSatisfy { isDate(text.substring(with: value)) && $0.first?.isNumber == true }
+}
+
+/// Whether a line holds only words that were asked for, and at most a name such as AA 1932. A number alone may be a value itself.
+private func names(_ line: String, _ asked: Asked) -> Bool {
+    let words = split(line.replacingOccurrences(of: #"\s[A-Z]{2}\s?\d{1,4}\s*$"#, with: "", options: .regularExpression))
+    return !words.isEmpty && words.allSatisfy { word in asked.terms.contains { strength($0, word: word, isKnown: true) >= 0.85 } }
 }
 
 // MARK: Reading notes
@@ -228,8 +267,11 @@ private struct Parts {
     struct Line {
         let text: String, start: Int, words: [Int], clauses: [Clause], image: Int?
         /// One thing in a list says nothing about the next.
-        var isLabel: Bool { words.count <= 2 && !text.contains(where: \.isNumber) && listMark.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) == nil }
+        var isLabel: Bool { words.count <= 2 && !text.contains(where: \.isNumber) && !isListed }
+        var isListed: Bool { listMark.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil }
     }
+    /// A few typed lines without a title, which can be about one thing.
+    var isShort: Bool { title.isEmpty && lines.count <= 6 && lines.allSatisfy { $0.image == nil } }
     let title: [Int], heading: [Int], lines: [Line], words: [Int]
 
     init(_ page: Page, _ vocabulary: inout Vocabulary) {
@@ -300,10 +342,16 @@ private func split(_ text: String) -> [String] {
 private struct Asked {
     var terms = [String]()
     var shape: Shape?
+    /// Also those that say only what the answer looks like.
+    let words: [String]
+
+    /// "Date" names what "when" asks for.
+    func names(_ word: String) -> Bool { Self.only.contains(word) && shape != nil && Self.shapes[word] == shape }
 
     init(_ query: String) {
         var isFixed = false
-        for word in split(query) where !Self.filler.contains(word) {
+        words = split(query).filter { !Self.filler.contains($0) }
+        for word in words {
             if let new = Self.shapes[word] {
                 // "Dentist phone number" asks for a phone, not for any number.
                 if new != .code || !isFixed { shape = new }

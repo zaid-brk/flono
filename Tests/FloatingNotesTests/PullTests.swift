@@ -43,6 +43,8 @@ final class PullTests: XCTestCase {
         let asked = shortNotes.filter { !$0.want.isEmpty }.count
         print("Pull, short notes: right \(right.count) of \(asked), no answer \(silent), wrong \(wrong.count) of \(shortNotes.count) \(wrong)")
         XCTAssertEqual(wrong, [])
+        // Not answered yet, which is fine: a number alone in the first line, and a first line two lines above.
+        XCTAssertEqual(silent, ["5 chem exam", "7 gym locker combo"])
         XCTAssertTrue(right.contains("0 flight confirmation"), "The example in the README")
     }
 }
