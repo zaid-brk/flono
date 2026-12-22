@@ -49,10 +49,10 @@ final class App: NSObject, NSApplicationDelegate {
     let picker = ReminderPicker()
     /// Nothing without a bundle, as in tests, and nothing in test runs that share the real app's alerts.
     private var alerts: Alerts?
-    var confirm: (String) -> Bool = { question in
+    var confirm: (_ question: String, _ detail: String) -> Bool = { question, detail in
         let alert = NSAlert()
         alert.messageText = question
-        alert.informativeText = "You can't undo this. Backups can keep a copy for up to \(Note.daysKept) days."
+        alert.informativeText = detail
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
         // Return must not erase anything by accident.
@@ -585,7 +585,8 @@ final class App: NSObject, NSApplicationDelegate {
     private func erase(_ notes: [Note]) {
         guard let first = notes.first else { return }
         let name = notes.count == 1 ? "\u{201C}" + first.heading.prefix(40) + "\u{201D}" : "\(notes.count) notes"
-        if confirm("Delete \(name) permanently?") {
+        let limit = store.keepsOldCopies ? "longer than" : "up to"
+        if confirm("Delete \(name) permanently?", "You can't undo this. Backups can keep a copy for \(limit) \(Note.daysKept) days.") {
             // Undo must not bring back a note that was just erased.
             toast.dismiss()
             do { try store.erase(notes) } catch { return show(error) }

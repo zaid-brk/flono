@@ -165,7 +165,7 @@ final class DeleteTests: XCTestCase {
 
     @MainActor func testEraseTakesTheSelectedRowAndDeleteAllIgnoresTheFilter() throws {
         let app = try launch([gone("First", days: 1), gone("Second", days: 2), gone("Third", days: 3)])
-        app.confirm = { _ in true }
+        app.confirm = { _, _ in true }
         app.showDeleted()
         app.list.filter.currentEditor()?.doCommand(by: #selector(NSResponder.moveDown(_:)))
         app.list.eraseButton.performClick(nil)
@@ -269,11 +269,22 @@ final class DeleteTests: XCTestCase {
         XCTAssertEqual(try app.store.load().count, 3)
     }
 
+    @MainActor func testPermanentDeletionSaysHowLongBackupsKeepACopy() throws {
+        let app = try launch([gone("First", days: 1)])
+        var said = [String]()
+        app.confirm = { said.append($1); return false }
+        app.showDeleted()
+        app.list.eraseButton.performClick(nil)
+        try app.store.setAside()
+        app.list.eraseButton.performClick(nil)
+        XCTAssertEqual(said, ["You can't undo this. Backups can keep a copy for up to 30 days.", "You can't undo this. Backups can keep a copy for longer than 30 days."])
+    }
+
     @MainActor func testPermanentDeletionAsksAndLeavesNoText() throws {
         let app = try launch([gone("First", days: 1), gone("Second", days: 2), gone("Third", days: 3)])
         var asked = [String]()
         var answer = false
-        app.confirm = { asked.append($0); return answer }
+        app.confirm = { question, _ in asked.append(question); return answer }
         app.showDeleted()
         app.list.eraseButton.performClick(nil)
         XCTAssertEqual(try app.store.load().count, 3)
