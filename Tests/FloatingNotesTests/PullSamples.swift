@@ -61,3 +61,85 @@ let heldOut: [(String, String)] = [
     ("social security number", ""), ("netflix password", ""), ("dentist phone", ""), ("omar email", ""), ("train ticket number", ""),
     ("bike serial lock key", ""), ("cabin door code", ""), ("priya birthday", ""), ("laptop serial", ""), ("gym wifi", ""),
 ]
+
+/// Whether the first line of a short untitled note says what the rest is about. Written before the code that decides it.
+/// The first note is the last edited. Never change an expectation because of a result.
+struct ShortNote { let query: String; let want: String; let notes: [Sample] }
+
+private func untitled(_ query: String, _ want: String, _ texts: String...) -> ShortNote {
+    ShortNote(query: query, want: want, notes: texts.map { Sample(title: "", text: $0) })
+}
+
+private let trip = "Flight AA 1932\nConfirmation: KX72QP\nDeparts Jan 4, 7:15am"
+
+let shortNotes = [
+    // With an answer.
+    untitled("flight confirmation", "KX72QP", trip),
+    untitled("dentist phone", "555-018-2207", "Dentist\nPhone: 555-018-2207\nBring insurance card"),
+    untitled("hertz reservation", "H8821945", "Hertz rental\nReservation: H8821945\nPickup Friday 10am"),
+    untitled("storage gate code", "4471", "Storage unit\nGate code: 4471\nUnit 212"),
+    untitled("civic plate", "RTX 5512", "Honda Civic\nPlate: RTX 5512\nOil 0W-20"),
+    untitled("chem exam", "March 14", "Chem 101\nExam: March 14\nRoom B12"),
+    untitled("water heater serial", "88X-20417", "Water heater\nSerial: 88X-20417\nInstalled 2019"),
+    untitled("gym locker combo", "12-34-6", "Gym\nLocker: 218\nCombo: 12-34-6"),
+    untitled("patel appointment", "Feb 9, 2:30pm|Feb 9", "Dr. Patel\nAppointment: Feb 9, 2:30pm\nBring x-rays"),
+    untitled("car insurance policy", "HL-5529", "Car insurance\nPolicy: HL-5529\nRenews June 1"),
+    untitled("savings balance", "$4,210.55", "Savings account\nBalance: $4,210.55\nInterest 4.1%"),
+    untitled("passport number", "551203377", "Passport\nNumber: 551203377\nExpires 04/2031"),
+    untitled("printer ip", "10.0.4.17", "Office printer\nIP: 10.0.4.17\nToner TN-760"),
+    untitled("cat microchip", "985112004471236", "Cat\nMicrochip: 985112004471236\nVet on Pine Street"),
+    untitled("electric bill due", "Jan 5", "Electric bill\nDue: Jan 5\nAmount $88.10"),
+    untitled("mom birthday", "June 4", "Mom\nBirthday: June 4"),
+    untitled("rome hotel confirmation", "HX2210", "Rome trip\nHotel confirmation: HX2210\nFlight lands 9am"),
+    // A title says more than a first line.
+    ShortNote(query: "oslo flight confirmation", want: "MM4WXY", notes: [Sample(title: "", text: trip), Sample(title: "Oslo flight", text: "Confirmation: MM4WXY")]),
+    ShortNote(query: "flight confirmation", want: "MM4WXY", notes: [Sample(title: "", text: trip), Sample(title: "Oslo flight", text: "Confirmation: MM4WXY")]),
+
+    // Without one. Unrelated things under each other.
+    untitled("flight confirmation", "", "Flight tomorrow\nCall dentist\nConfirmation: 88213 for the couch"),
+    untitled("flight confirmation", "", "Flight was awful\nCouch arrives Friday\nConfirmation: 88213"),
+    untitled("dentist balance", "", "Dentist was great\nMom wants soup\nBalance: $312.40"),
+    untitled("car wash total", "", "Car wash Saturday\nBuy milk\nTotal: $40.59"),
+    untitled("math locker", "", "Math homework\nText Priya\nLocker: 218"),
+    untitled("dentist phone", "", "Dentist\nMom\nPhone: 555-018-2207"),
+    untitled("dentist total", "", "Dentist\nTotal: $40.59\nMilk\nEggs"),
+    untitled("dentist balance", "", "Dentist\n\nBalance: $4,210.55\nInterest 4.1%"),
+    untitled("savings deposit", "", "Savings goal\nRent: $1,850\nDeposit: $500"),
+    // The label or the value belongs to something else.
+    untitled("flight confirmation", "", "Flight AA 1932\nHotel confirmation: HX2210"),
+    untitled("larkspur order", "", "Larkspur launch\nPizza order: 88-20417"),
+    untitled("passport number", "", "Passport\nPhoto shop number: 4471"),
+    untitled("passport number", "", "Passport\nNumber: 555-018-2207 for the photo shop"),
+    untitled("flight confirmation", "", "Flight AA 1932\nConfirmation: 88213 (couch)"),
+    untitled("flight confirmation", "", "Flight AA 1932\nConfirmation: call 555-018-2207"),
+    untitled("flight confirmation", "", "Flight AA 1932\nOld confirmation: KX72QP"),
+    untitled("hotel confirmation", "", "Hotel\nFlight: AA 1932\nConfirmation: KX72QP"),
+    ShortNote(query: "flight confirmation", want: "", notes: [Sample(title: "", text: "Flight AA 1932", image: "Sofa World\nConfirmation: 88213")]),
+    // Two values under one label.
+    untitled("flight confirmation", "", "Flight AA 1932\nConfirmation: KX72QP\nHotel Lume\nConfirmation: HX2210"),
+    untitled("flight confirmation", "", "Flight AA 1932\nConfirmation: KX72QP\nHotel Lume 2 nights\nBooking: HX2210"),
+    untitled("chem exam", "", "Chem 101\nExam: March 14\nMath 201\nExam: March 16"),
+    untitled("gym combo", "", "Gym\nLocker: 218\nBike lock\nCombo: 12-34-6"),
+    // The first line shares only a common word, a part of a word, or not all that was asked.
+    untitled("gym member number", "", "Number 4\nMember: 5520193"),
+    untitled("garage code", "", "Code review Friday\nGarage: $88.00"),
+    untitled("car total", "", "Carpet\nTotal: $212.00"),
+    untitled("delta flight confirmation", "", trip),
+    untitled("hotel confirmation", "", trip),
+    untitled("flight seat", "", trip),
+    // Lists.
+    untitled("flight confirmation", "", "\u{2610} Flight\n\u{2610} Confirmation: 88213\n\u{2610} Call mom"),
+    untitled("dentist code", "", "- Dentist\n- Code: 4471\n- Milk"),
+    untitled("dentist balance", "", "Dentist, gym, bank\nBalance: $4,210.55"),
+    untitled("passport number", "", "Passport and visa\nNumber: 551203377"),
+    // The first line is a value or a label itself, or about someone else.
+    untitled("dentist balance", "", "Dentist: 555-018-2207\nBalance: $412.00"),
+    untitled("hotel confirmation", "", "Hotel:\nConfirmation: KX72QP"),
+    untitled("vet phone", "", "Call mom about the vet\nPhone: 555-018-2207"),
+    // Several notes could be meant.
+    untitled("flight confirmation", "", trip, "Flight BA 12\nConfirmation: ZZ9PQR"),
+    untitled("flight confirmation", "", trip, "Flight BA 12 to Rome\nConfirmation: ZZ9PQR"),
+    // A long note goes on about anything.
+    untitled("flight confirmation", "", "Flight AA 1932\nDeparts Jan 4, 7:15am\nSeat 12A\nPack 2 coats\nRent $1,850 on the 3rd\nCouch from Tallow, $642.18\nConfirmation: 88213\nDelivery Jan 9\nOil change at 40,000"),
+    untitled("flight confirmation", "", "Flight AA 1932\nConfirmation: 88213\nCouch from Tallow, $642.18\nDelivery Jan 9\nSeat 12A\nPack 2 coats\nRent $1,850 on the 3rd\nOil change at 40,000\nSpin class 18:30"),
+]

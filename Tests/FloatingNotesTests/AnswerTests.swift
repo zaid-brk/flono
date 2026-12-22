@@ -161,6 +161,33 @@ final class AnswerTests: XCTestCase {
         XCTAssertFalse(facts("door code", "front door code 4411 and back door code 7782").contains(where: \.isAnswer))
     }
 
+    func testALabelAboveSpeaksForItsOwnValue() {
+        for (query, text, value) in [
+            ("garage code", "Garage\nDoor code: 7730", "7730"), ("dentist phone", "Dentist\nPhone: 555-018-2207, ask for Bo", "555-018-2207"),
+            ("dentist phone", "Dentist:\nPhone: 555-018-2207", "555-018-2207"), ("dentist phone", "Dentist\n\nPhone: 555-018-2207", "555-018-2207"),
+            ("storage code", "Storage unit\nGate code: 4471", "4471"), ("sofa total", "Sofa\nTotal: $642.18\nArrives Friday", "$642.18"),
+            ("doc phone", "Doctor\nPhone: 555-018-2207", "555-018-2207"), ("gym pin", "Gym\nPin: 4471 for the side door", "4471"),
+            ("when dentist", "Dentist\nNext cleaning date: Feb 9", "Feb 9"), ("apartment rent", "Apartment\nRent: $1,850", "$1,850"),
+            // Generic words need not be there, but a reference must be one.
+            ("hotel reference", "Hotel\nRef: 5512", "5512"), ("hotel reference", "Hotel booking 5512", "5512"), ("hotel reference", "Booking reference\nHotel: 5512", "5512"),
+        ] { XCTAssertEqual(facts(query, text).filter(\.isAnswer).map(\.value), [value], "\(query): \(text)") }
+        XCTAssertEqual(facts("hotel reference", "Reference letters\nHotel: 5512").filter(\.isAnswer), [])
+    }
+
+    func testACodeThatALaterLineReplacesIsNotCertain() {
+        let flight = "Confirmation: KX72QP\n"
+        func answers(_ title: String, _ text: String) -> [String] {
+            Reader().pull("flight confirmation", from: [(UUID(), Page(title: title, text: text, images: []))]).filter(\.isAnswer).map(\.value)
+        }
+        for (later, isKept) in [("New one: QQ81PL", false), ("New one: QQHWPL", false), ("Rebooked, now QQ81PL", false), ("Seat 12A\nChanged to QQ81PL", false),
+                                ("Updated Jan 6", true), ("New seat 12A", true), ("Updated: KX72QP", true), ("Hotel\nNew one: QQ81PL", true)] {
+            XCTAssertEqual(answers("Flight", flight + later), isKept ? ["KX72QP"] : [], later)
+            XCTAssertEqual(answers("", "Flight\n" + flight + later), isKept ? ["KX72QP"] : [], later)
+        }
+        for date in ["14Jan", "24JAN2026", "4-JAN-2026", "Jan14"] { XCTAssertEqual(answers("Flight", "Confirmation: " + date), [], date) }
+        XCTAssertEqual(answers("Flight", "Confirmation: 14JAN88X"), ["14JAN88X"])
+    }
+
     func testALineWithoutAValueIsNoAnswer() throws {
         try add("", "toner is TN-760")
         try add("", "replaced the toner")
