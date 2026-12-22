@@ -29,6 +29,7 @@ extension App {
 
     func saveBookmarks(_ items: [Bookmark]) {
         do {
+            if bookmarksUnread { throw Store.bookmarksUnread }
             try store.saveBookmarks(items)
             bookmarks = items
             panels.forEach { $0.syncBookmark() }
