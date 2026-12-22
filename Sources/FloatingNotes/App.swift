@@ -42,6 +42,8 @@ final class App: NSObject, NSApplicationDelegate {
     /// The list above is empty because it could not be read, so it must not be saved.
     var bookmarksUnread = false
     weak var lastFocused: Panel?
+    /// The library had the keyboard after any note did.
+    var libraryWasLast = false
     let list = NotesList()
     private let reader = Reader()
     let toast = Toast()
@@ -351,7 +353,10 @@ final class App: NSObject, NSApplicationDelegate {
         panel.syncBookmark()
         panel.apply(background, opacity: opacity)
         panel.fit = { [weak self] in self?.placement.fit($0) ?? $0 }
-        panel.didFocus = { [weak self, weak panel] in self?.lastFocused = panel }
+        panel.didFocus = { [weak self, weak panel] in
+            self?.lastFocused = panel
+            self?.libraryWasLast = false
+        }
         panel.didDelete = { [weak self, weak panel] in self?.offerUndo($0, from: panel?.settledFrame) }
         panel.restore = { [weak self, weak panel] version in
             guard let self, let panel else { return }
@@ -520,6 +525,7 @@ final class App: NSObject, NSApplicationDelegate {
         tint(cheatSheet, background)
         cheatSheet.done = { [weak self] in
             guard let self else { return }
+            if self.libraryWasLast, let library = self.library, library.isVisible { return library.makeKeyAndOrderFront(nil) }
             let visible = self.panels.filter(\.isVisible)
             if let note = visible.first(where: { $0 === self.lastFocused }) ?? visible.last {
                 note.makeKeyAndOrderFront(nil)
