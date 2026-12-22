@@ -161,6 +161,61 @@ final class ScreenshotFolderTests: XCTestCase {
         XCTAssertEqual(indexed(), [])
     }
 
+    @MainActor func testScreenshotsAndRememberedAnswersComeBackWithTheFolder() throws {
+        try save("Gate: B14", "gate.png")
+        try save("Hall 7", "hall.png")
+        let reads = Reads(), folder = folder(reads), away = temp.appendingPathComponent("away")
+        let store = try Store(url: temp.appendingPathComponent("notes.sqlite"))
+        defer { folder.stop() }
+        folder.connect(images)
+        finish(folder)
+        let before = folder.files, line = "Gate: B14"
+        let shot = try XCTUnwrap(before.first { $0.note.text == line })
+        let fact = Fact(value: "B14", line: line, range: NSRange(location: 6, length: 3), start: 0, note: 0, image: nil, isAnswer: true)
+        let link = try AnswerLink("my gate", row: Row(note: shot.note, fact: fact, screenshot: shot))
+        XCTAssertEqual(link.resolve(store, files: folder.files)?.answer, "B14")
+        var changes = 0
+        folder.changed = { changes += 1 }
+
+        try FileManager.default.moveItem(at: images, to: away)
+        for _ in 0..<2 {
+            scan(folder)
+            XCTAssertEqual(folder.status, "Folder unavailable")
+            XCTAssertTrue(folder.files.isEmpty)
+            XCTAssertNil(link.resolve(store, files: folder.files))
+        }
+        XCTAssertEqual(changes, 1)
+
+        // One went for good meanwhile and the other did not change.
+        try FileManager.default.removeItem(at: away.appendingPathComponent("hall.png"))
+        try FileManager.default.moveItem(at: away, to: images)
+        scan(folder)
+        XCTAssertEqual(folder.files, [shot])
+        XCTAssertEqual(changes, 2)
+        XCTAssertEqual(link.resolve(store, files: folder.files)?.answer, "B14")
+        XCTAssertEqual(reads.count("gate.png"), 1)
+        XCTAssertEqual(ScreenshotFolder(directory: temp).files, [shot])
+    }
+
+    @MainActor func testScreenshotsComeBackIfTheFolderWentAwayDuringTheScan() throws {
+        try save("Gate 14", "gate.png")
+        let reads = Reads(), folder = folder(reads), from = images, away = temp.appendingPathComponent("away")
+        defer { folder.stop() }
+        folder.connect(images)
+        finish(folder)
+        let before = folder.files
+        folder.listed = { try? FileManager.default.moveItem(at: from, to: away) }
+        scan(folder)
+        XCTAssertEqual(folder.status, "Folder unavailable")
+        XCTAssertTrue(folder.files.isEmpty)
+        folder.listed = {}
+        try FileManager.default.moveItem(at: away, to: images)
+        scan(folder)
+        XCTAssertEqual(folder.files, before)
+        XCTAssertEqual(reads.count("gate.png"), 1)
+        XCTAssertEqual(indexed(), ["gate.png"])
+    }
+
     @MainActor func testAnImageIsReadLaterIfTheFolderWentAwayDuringTheScan() throws {
         try save("Gate 14", "good.png")
         let reads = Reads(), folder = folder(reads), from = images, away = temp.appendingPathComponent("away")
