@@ -29,4 +29,20 @@ final class PullTests: XCTestCase {
             XCTAssertEqual(madeUp, [])
         }
     }
+
+    func testAFirstLineSpeaksOnlyForAShortNote() {
+        var right = [String](), silent = [String](), wrong = [String]()
+        for (number, item) in shortNotes.enumerated() {
+            let answers = Reader().pull(item.query, from: item.notes.map { (id: UUID(), page: Page(title: $0.title, text: $0.text, images: $0.image.isEmpty ? [] : [$0.image])) })
+                .filter(\.isAnswer).map(\.value)
+            let name = "\(number) \(item.query)", wants = item.want.components(separatedBy: "|")
+            if answers.isEmpty { if !item.want.isEmpty { silent.append(name) } }
+            else if !item.want.isEmpty, answers.allSatisfy(wants.contains) { right.append(name) }
+            else { wrong.append("\(name): \(answers)") }
+        }
+        let asked = shortNotes.filter { !$0.want.isEmpty }.count
+        print("Pull, short notes: right \(right.count) of \(asked), no answer \(silent), wrong \(wrong.count) of \(shortNotes.count) \(wrong)")
+        XCTAssertEqual(wrong, [])
+        XCTAssertTrue(right.contains("0 flight confirmation"), "The example in the README")
+    }
 }
