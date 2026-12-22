@@ -328,6 +328,12 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         return item
     }
 
+    /// For the item at the cursor, or else for the note.
+    private func remindHere() {
+        let item = reminderItem(editor.window?.firstResponder === editor ? editor.openItem(at: editor.selectedRange().location) : nil)
+        if item.action == nil { NSSound.beep() } else { remindMe(item) }
+    }
+
     @objc func remindMe(_ sender: NSMenuItem) { askForReminder?(sender.representedObject as? UUID) }
     @objc private func bellPressed() { askForReminder?(note.due.first?.item) }
 
@@ -788,8 +794,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
             return true
         }
         if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "r" {
-            let item = reminderItem(firstResponder === editor ? editor.openItem(at: editor.selectedRange().location) : nil)
-            if item.action == nil { NSSound.beep() } else { remindMe(item) }
+            remindHere()
             return true
         }
         if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "g" {
@@ -897,6 +902,10 @@ extension Panel {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "d" {
             toggleDrawing()
+            return true
+        }
+        if flags == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "r" {
+            remindHere()
             return true
         }
         guard flags == .command else { return false }
