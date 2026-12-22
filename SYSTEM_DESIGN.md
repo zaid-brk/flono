@@ -68,7 +68,9 @@ Edits save after a short delay, and on hide, close and quit. A note and its sear
 
 ### Notes and bookmarks that cannot be read
 
-They stay in the file as they are, and nothing is saved over them. Flono reports them, and backups include them. The same goes for a bookmark list that cannot be read: bookmarks cannot be changed until it can, and no backup is removed. While any exist, no backup and no unused image is removed, because an old backup may hold the last good copy and the image IDs may be lost.
+They stay in the file as they are, and nothing is saved over them. Flono reports them, and backups include them. While any exist, no backup and no unused image is removed, because an old backup may hold the last good copy and the image IDs may be lost.
+
+A bookmark list that cannot be read also stays as it is, is reported and is included in backups. Bookmarks cannot be changed until it can be read, and no backup is removed.
 
 ### History and deletion
 
@@ -106,7 +108,7 @@ Vision reads images on the Mac, off the main thread, one at a time. An image nev
 
 ## Pull
 
-Pull is the notes list and its search, opened over any app. It shows every answer before any title. It also covers remembered answers and a chosen screenshots folder. Command-K shows answers too.
+Pull is the notes list and its search, opened over any app. It shows every answer before any title. It also covers remembered answers and a chosen screenshots folder. A remembered answer points at a screenshot by ID, so while the folder cannot be reached its screenshots are hidden, not forgotten. Command-K shows answers too.
 
 `Reader` splits notes into lines and parts once and keeps them. A line scores by how close the asked words stand to the value: same part, same line, title, or elsewhere. Rules pick the value by the shape the question suggests, such as a phone number or date. Every value is copied word for word.
 

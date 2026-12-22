@@ -97,12 +97,16 @@ struct Screenshot: Codable, Equatable {
     private var generation = UUID()
     private var timer: Timer?
     private var scanning = false
+    /// The folder could not be reached. Its files are kept for when it is back, as a new read would give them new ids.
+    private var away = false
     private(set) var status = ""
     var changed: (() -> Void)?
     var recognize: @Sendable (URL) -> Screenshot? = { Screenshot.recognize($0) }
+    /// Runs between listing the folder and checking its files. For tests.
+    var listed: @Sendable () -> Void = {}
     var root: URL? { cache?.root }
     var paused: Bool { cache?.paused == true }
-    var files: [Screenshot] { paused ? [] : cache?.files ?? [] }
+    var files: [Screenshot] { paused || away ? [] : cache?.files ?? [] }
     init(directory: URL) {
         location = directory.appendingPathComponent("ScreenshotIndex.json")
         if let bytes = try? Data(contentsOf: location) {
@@ -123,6 +127,7 @@ struct Screenshot: Codable, Equatable {
         stop()
         cache = Cache(root: url.resolvingSymlinksInPath(), paused: false, files: [])
         failed = [:]
+        away = false
         persist()
         start()
     }
@@ -163,10 +168,16 @@ struct Screenshot: Codable, Equatable {
         }
         scan()
     }
+    private func unavailable() {
+        status = "Folder unavailable"
+        guard !away else { return }
+        away = true
+        changed?()
+    }
     func scan() {
         guard let root, !paused, !scanning else { return }
         scanning = true
-        let token = generation, old = files, recognize = recognize
+        let token = generation, old = cache?.files ?? [], recognize = recognize, listed = listed
         status = "Checking screenshots"
         Task { [weak self] in
             let scanned = await Task.detached(priority: .utility) {
@@ -181,18 +192,21 @@ struct Screenshot: Codable, Equatable {
             }.value
             guard let self, token == generation else { return }
             defer { if token == generation { scanning = false } }
-            guard let scanned else {
-                status = "Folder unavailable"
-                cache?.files = []
-                changed?()
-                return
-            }
+            guard let scanned else { return unavailable() }
             let urls = scanned.map(\.0), paths = Set(urls)
-            let keep = await Task.detached(priority: .utility) { old.filter { paths.contains($0.file) && $0.available } }.value
+            let keep = await Task.detached(priority: .utility) {
+                listed()
+                let keep = old.filter { paths.contains($0.file) && $0.available }
+                // Files also look gone when the whole folder went after it was listed.
+                return FileManager.default.isReadableFile(atPath: root.path) ? keep : nil
+            }.value
             guard token == generation else { return }
+            guard let keep else { return unavailable() }
             let known = Set(keep.map(\.file))
             cache?.files = keep
-            if old.count != keep.count { changed?() }
+            let returned = away
+            away = false
+            if returned || old.count != keep.count { changed?() }
             // Stamps come from the listing, before the read, so a file that changes during it is tried again.
             let stamps = Dictionary(scanned, uniquingKeysWith: { first, _ in first })
             failed = failed.filter { stamps[$0.key] == $0.value }
