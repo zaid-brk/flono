@@ -168,14 +168,22 @@ final class AnswerTests: XCTestCase {
         XCTAssertEqual(facts("flight confirmation", trip + "\nCall mom").filter(\.isAnswer), [])
         XCTAssertEqual(facts("flight confirmation", trip + "\nSeat 12A\nGate 4\nBag 2\nRow 9").filter(\.isAnswer), [])
         for (query, text) in [("dentist balance", "Dentist 555-018-2207\nBalance: $412.00"), ("garage code", "Garage 7730\nCode: 1958"),
-                              ("flight confirmation", "Flight AA 1932\nConfirmation: KX72QP or ZZ9PQR")] {
+                              ("flight confirmation", "Flight AA 1932\nConfirmation: KX72QP or ZZ9PQR"),
+                              // A label with its value is not a heading, and a total may belong to anything.
+                              ("passport phone", "Passport NO 4471\nPhone: 555-018-2207"), ("passport policy", "Passport NO 4471\nPolicy: HL-5529"),
+                              ("gym policy", "Gym ID 5520\nPolicy: HL-5529"), ("flight total", "Flight AA 1932\nTotal: $40.59\nOat milk 2 cartons"),
+                              ("car total", "Car TX 5512\nCouch arrives Friday\nTotal: $642.18"),
+                              ("flight confirmation", "Flight AA 1932\nCouch arrives Friday\nConfirmation: KX72QP")] {
             XCTAssertEqual(facts(query, text).filter(\.isAnswer), [], text)
         }
-        // These were answered before.
+        // One or two words already spoke for the next line, and still do.
         for (query, text, value) in [
             ("garage code", "Garage code\n7730", "7730"), ("home wifi password", "Home wifi\nPassword: tidal-Fox-402", "tidal-Fox-402"),
             ("home wifi password", "Home wifi\nNetwork: Nimbus / password tidal-Fox-402", "tidal-Fox-402"), ("when dentist", "Dentist\nDate: Feb 9", "Feb 9"),
             ("dentist phone", "Monday\nDentist phone: 555-018-2207 after 9", "555-018-2207"), ("car insurance policy", "Car insurance\nPolicy number: HL-5529", "HL-5529"),
+            ("garage code", "Garage\nDoor code: 7730", "7730"), ("dentist phone", "Dentist\nPhone: 555-018-2207, ask for Bo", "555-018-2207"),
+            ("dentist phone", "Dentist\nPhone: 555-018-2207\nCall Friday", "555-018-2207"), ("apartment rent", "Apartment\nRent: $1,850 a month", "$1,850"),
+            ("dentst phone", "Dentist\nPhone: 555-018-2207", "555-018-2207"),
         ] { XCTAssertEqual(facts(query, text).first.map { $0.isAnswer ? $0.value : "unsure" }, value, text) }
     }
 
