@@ -176,9 +176,11 @@ final class AnswerTests: XCTestCase {
             ("cabin code", "Cabin rental\nLockbox code: 5512", "5512"), ("gym pin", "Gym\nPin: 4471 for the front desk", "4471"), ("farm policy", "State Farm\nAuto policy: SF-1120", "SF-1120"),
             ("bio exam", "Biology\nExam: March 14", "March 14"), ("ins policy", "Insurance\nPolicy: HL-5529", "HL-5529"), ("apartment rent", "Apartment\n\nRent: $1,850", "$1,850"),
             ("hotel reference", "Booking references Rome\nHotel: 5512", "5512"), ("printer serial", "Printer\nSerial: MAR-07", "MAR-07"),
-            ("dentist appointment", "Dentist\nAppointment: Feb 9\nBalance: $88\nNow $44", "Feb 9"),
+            ("dentist appointment", "Dentist\nAppointment: Feb 9\nBalance: $88\nNow $44", "Feb 9"), ("dentist appointment", "Dentist\nAppointment: Feb 9\nUpdated Jan 6", "Feb 9"),
+            ("mom birthday", "Mom\nBirthday: June 4\nChanged number Jan 6", "June 4"), ("lab phone", "Laboratory\nPhone: 555-018-7711", "555-018-7711"),
         ] { XCTAssertEqual(facts(query, text).filter(\.isAnswer).map(\.value), [value], "\(query): \(text)") }
-        for (query, text) in [("doctor number", "Google doc\nNumber: 4471"), ("dentist appointment", "Dentist\nAppointment: Feb 9\nMoved to Feb 16")] {
+        for (query, text) in [("doctor number", "Google doc\nNumber: 4471"), ("dentist appointment", "Dentist\nAppointment: Feb 9\nMoved to Feb 16"),
+                              ("dentist appointment", "Dentist\nAppointment: Feb 9\nChanged: Feb 16")] {
             XCTAssertEqual(facts(query, text).filter(\.isAnswer), [], text)
         }
         XCTAssertEqual(facts("hotel reference", "Reference letters\nHotel: 5512").filter(\.isAnswer), [])
@@ -255,7 +257,8 @@ final class AnswerTests: XCTestCase {
         try add("Log", "key, 5 " + hex + "\nwork email a-" + String(repeating: "a-", count: 10_000) + "\n" + String(repeating: "1,", count: 10_000))
         // Every answer looks at the lines below it.
         try add("Garage", ((0..<50).map { "Garage door code 77\($0)" } + (0..<2000).map { "Filter replaced Jan \($0 % 28 + 1), 2026, swept the floor" }).joined(separator: "\n"))
-        for query in ["garage door code", "gate", "work email", "work link", "work price", "work address", "when work", "work phone", "work code", "key"] {
+        try add("Apartment", (0..<2000).map { "Jan \($0 % 28 + 1), 2026: rent $1,450 paid by check" }.joined(separator: "\n"))
+        for query in ["apartment rent", "garage door code", "gate", "work email", "work link", "work price", "work address", "when work", "work phone", "work code", "key"] {
             let start = Date()
             _ = try ask(query)
             XCTAssertLessThan(Date().timeIntervalSince(start), 1, query)
