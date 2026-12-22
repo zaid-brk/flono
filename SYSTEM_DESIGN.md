@@ -1,119 +1,150 @@
-# Flono for macOS
+# Flono system design
 
-Approved for incremental implementation. This plan supersedes the preliminary scope in ARCHITECTURE.md. Track progress in [GitHub issues](https://github.com/zaid-brk/flono/issues).
+What Flono does today and the rules behind it. Open work is in [GitHub issues](https://github.com/zaid-brk/flono/issues). Working rules are in [CLAUDE.md](CLAUDE.md).
 
-The daily test is whether Zaid can capture a thought while coding, get back to the same cursor, and find a half-remembered line two months later. Build for one Mac first. Revisit public distribution after regular use. Keep accounts, sync, subscriptions and external services out of the initial app.
+The daily test is whether Zaid can capture a thought while coding, get back to the same cursor, and find a half-remembered line two months later. Accounts, sync, subscriptions and external services stay out. Revisit distribution after regular use.
 
-## Visual direction
+## Look
 
-Use the left typography option from the approved comparison. Keep the borderless, softly blurred panel and colored bookmark from the earlier mockup. The following sizes are starting points to check on the Mac.
+- A borderless, softly blurred panel, 400 by 440 points at first, with 24-point insets. System sans serif: 19 pt semibold title, 15 pt body, 12 pt dates. No permanent toolbar.
+- 17 tints, each with a light and a dark version, with Pine as the default. Background opacity is separate from the text and can be fully opaque. Respect Reduce Transparency and Reduce Motion.
+- One of 10 accents per note, shown on the ribbon, the caret and completed checks. A note takes the accent of its bookmark. The ribbon stays visible when collapsed. Color alone never shows completion: use a checkmark and strikethrough too.
+- Close and list controls appear on hover or keyboard focus, and stay reachable from menus and VoiceOver.
+- Collapsing leaves a title strip with the nearest reminder. Expanding returns to the same scroll position and selection. Animations aim for 150 ms and never delay the first keystroke.
+- An untitled note is previewed by its first nonempty line.
 
-- Start at 400 by 440 points with 24-point content insets. Use the system sans serif at 19 pt semibold for the optional title and 15 pt regular for body text. Use 12 pt for dates. Avoid oversized titles, italics and monospaced body text by default.
-- Use a muted pine surface in dark mode and a pale neutral surface in light mode. Offer 17 named tints, each with a light and a dark version, as a swatch grid in the Background Tint menu and the right-click menu, with Pine as the default across all notes. Adjust background opacity independently of text. Offer a fully opaque setting and respect Reduce Transparency. Test legibility over both code and bright web pages.
-- Carry one of 10 accents per note through the small bookmark at the top right, insertion caret and completed checks. Clicking the ribbon opens a menu of named bookmarks to file the note under, and the note takes the accent of its bookmark. Keep the ribbon visible when collapsed. Use a checkmark and strikethrough so color alone never conveys completion. No permanent toolbar.
-- Reveal close and library controls at the top on hover or keyboard focus. Keep them available through menus and VoiceOver. Save and Exit is in the menu bar menu. Format while typing (`# `, `- `, `[] ` and Command-B) and offer the same choices, reminders and drawing from the editor menu. Images are pasted or dragged in. A cheat sheet of every shortcut opens with Command-/ and stays open while typing. While it is open, Command-F searches it instead of the note.
-- Double-click unused header space to collapse to a title strip with the nearest reminder. Expand back to the same scroll position and selection. Preserve the ribbon position through the transition. Aim for 150 ms and skip motion under Reduce Motion. Show and focus the editor before any reveal animation finishes.
-- Use the first nonempty line for untitled previews. Use a neutral label for locked notes once locking is added. The library window has a bookmark tree, a notes list and an editor side by side, and a button at the top hides or shows each one. Outside it, one floating list, opened with Command-K, shows pinned notes first and then recent ones, with a row of bookmark color dots under the filter box. Typing `#tag` filters by tag. Archived notes leave it unless something is typed. Archived and Recently Deleted open the same list from the menu bar. Each row has a title, tags and edit date.
+## Windows
 
-## Window and note behavior
+Saving, showing a window and unlocking a note are separate decisions. A hidden draft remains a draft. A closed saved note stays in the library.
 
-Treat saving, showing a window and unlocking a note as separate decisions. A hidden draft remains a draft. A closed saved note stays in the library.
-
-| Action | Expected result |
+| Action | Result |
 | --- | --- |
-| First double Control | Show an empty note with focus in the body. Do not create a saved entry. |
-| Double Control while visible | Hide every floating note together, preserve drafts and window state and return focus if the app held it. The library stays open. Relocking protected notes is planned. |
-| Double Control while hidden | Restore the same open panels and collapsed strips. Focus the last editor when appropriate. If none remain, start blank. |
-| Command-N | Open another draft slightly offset from the last window. |
-| Command-S or Save and Exit | Save this draft to the collection or flush edits to an existing note. Close only this window. If it was the last one, the next toggle opens a blank note. In the library, Command-S saves and the note stays open. |
-| X or Command-W | In a floating window, prompt Save, Discard or Cancel for any nonempty draft, including drawings or images alone. Close empty drafts immediately. Flush saved notes automatically. The library saves the open note without asking, then closes. It stays open if saving fails. |
-| Open a result | Raise its existing window or open a separate one. Keep the current draft intact. |
-| Click another app | Leave panels visible, without taking keyboard focus back. |
-| Control-Shift-C from another app | Show Text and Area. T saves selected text. Drag to save a rectangle, or press A first to hide the choices. Escape cancels. After saving, show a brief confirmation with Open and leave the original app focused. |
-| Option-Command-K in any app | Open Pull, a search field over the app in front. Return copies the answer, or pastes it when Direct Paste is on. Command-Return opens its note at the line or image. Escape or the same shortcut gives the keyboard back to where it was. |
-| Command-K or top-right list button | Open the notes list and focus search. Escape returns to the editor. Command-F finds within the note, and in the library it searches the notes. |
+| First double Control | Show an empty note with focus in the body. Nothing is saved yet. |
+| Double Control while visible | Hide every floating note, keep drafts and window state, and return focus if the app held it. The library stays open. |
+| Double Control while hidden | Restore the same panels and strips. If none remain, start blank. |
+| Command-N | Open another draft, slightly offset. In the library, create a note in the selected bookmark. |
+| Command-S or Save and Exit | Save and close only this window. In the library, Command-S saves and the note stays open. |
+| X or Command-W | In a floating window, ask Save, Discard or Cancel for any nonempty draft, including one with only a drawing or image. Close empty drafts at once and flush saved notes. The library saves the open note without asking, then closes, and stays open if saving fails. |
+| Open a result | Raise its window or open another. Keep the current draft. |
+| Click another app | Panels stay visible and do not take the keyboard back. |
+| Control-Shift-C in any app | Open Quick Capture. See Capture. |
+| Option-Command-K in any app | Open Pull. See Pull. |
+| Command-K | Open the notes list with focus in search. Escape returns to the editor. |
+| Command-F | Find within the note. In the library, search the notes. |
 
-Remember each panel's size, position, display, stacking order and collapsed state. Use the last frame for a new note. Clamp missing or offscreen frames to a visible display. Follow the user across Spaces and ordinary full-screen apps. Check actual behavior on the target Mac before promising coverage of specific apps or system surfaces.
+Each panel remembers its size, position, display, stacking order and collapsed state. A new note uses the last frame. Frames that are missing or offscreen are moved to a visible display. Panels follow the user across Spaces and ordinary full-screen apps. Floating over protected system surfaces is not promised.
 
-## Component ownership
+The library window has a bookmark tree, a notes list and one editor, and each can be hidden. The editor can move to a floating window and back with its unsaved edits. There is one editing session per note, never two copies. The notes list shows pinned notes first, then recent ones. Archived notes leave it unless something is typed.
 
-Use Swift with AppKit for the whole interface, including settings and reminder controls. A single menu bar process keeps the command path warm. Avoid a web runtime, background server or third-party dependency unless a measured limitation justifies one.
+## Parts
 
-| Component | Responsibility and boundary |
+Swift and AppKit for the whole interface, in one menu bar process with no Dock icon.
+
+| Part | Responsibility |
 | --- | --- |
-| App coordinator | Menu bar fallback, login setting, no Dock icon, command dispatch and activation tracking. Launch quietly at login. |
-| Shortcut controller | Recognize two isolated Control taps, cancel on other keys, clicks or held modifiers, and never record typed content. Make timing testable. Provide a configurable conventional shortcut and explain permission or collision issues. |
-| Panel coordinator | Own one AppKit panel per open note, frame restoration, focus, display changes and group visibility. Try floating panels with all-Spaces and full-screen auxiliary behavior first. |
-| Editor session | Own selection, undo, draft status and ordered edits. Use an AppKit text view with TextKit and a shared scrolling overlay for images and pen strokes. Share one session per note ID. |
-| Library and search | The AppKit notes list shows pinned, tagged, archived, deleted and searchable notes. The library window shows the bookmark tree, the notes in the selected bookmark and one editor, which can move to a floating window and back. Cancel stale searches. Navigate by note ID and text range, attachment ID or checklist item ID. |
-| Capture service | Offer a macOS Service for selected text with a configurable shortcut. Open a new draft without touching existing drafts. Check support in Safari and a code editor. Avoid background clipboard polling. |
-| Store | Serialize writes off the UI thread. Own schema migrations, revision checks, attachments, search index, history and backup snapshots. Report save failures to the editor. |
-| Reminder coordinator | Persist schedules, reconcile native notification requests, handle notification clicks and update the reminder overview. |
-| Lock coordinator (planned) | Gate access through Touch ID and Keychain, manage encrypted content and invalidate active access on hide, close or screen lock. |
+| App | Menu bar, login setting, commands and activation. |
+| Shortcut | Recognizes two isolated Control taps, cancels on other keys, clicks or held modifiers, and never records typing. Also registers the ordinary shortcuts and reports collisions. |
+| Panel | One AppKit panel per open note: frame, focus, displays and group visibility. |
+| Editor and Canvas | Selection, undo, draft status and ordered edits. An AppKit text view with TextKit, and a scrolling overlay for images and ink. |
+| Library and list | The library window and the floating notes list. Navigate by note ID and text range, image ID or checklist item ID. |
+| Capture | Quick Capture and the macOS Service, which opens selected text as a new draft without touching other drafts. |
+| Pull and Search | Search, answers, remembered phrases and the screenshots folder. |
+| Store | Writes in order, off the UI thread. Owns the schema, revisions, images, search index, history and backups. Reports failed saves to the editor. |
+| Reminders | Schedules, macOS notifications and clicks on them. |
 
-## Documents and persistence
+## Storage
 
-Use a local SQLite database in Application Support. Stable IDs let a later sync design refer to the same notes without depending on window titles or filesystem paths. The same folder holds `PullAnswers.json` with remembered phrases, `ScreenshotIndex.json` with the text of the chosen screenshots folder, a `lock` file that keeps a second copy of the app out, and `Backups`. The backups cover the database, not the two JSON files.
+Notes and their data are in `~/Library/Application Support/FloatingNotes`: `notes.sqlite`, `PullAnswers.json` with remembered phrases, `ScreenshotIndex.json` with the text of the chosen screenshots folder, `Backups`, and a `lock` file that keeps a second copy of the app out. Backups cover the database, not the two JSON files. Settings such as the tint, shortcuts and last window frame are in the app's macOS preferences. Nothing is encrypted.
 
-- A note has an ID, draft or saved status, optional title, edit time, pinned and archived flags, deletion date, accent, optional bookmark and optional capture source. Tags are stored as a list of lowercase names on each note. Named bookmarks, with their color and parent, are stored together in a `bookmarks` table.
-- Store the text as plain text, with bullets and checklist boxes as characters in it. Store bold ranges, heading positions and stable checklist item IDs beside it in a versioned `format` field, which plain notes do not have. Keep image references, pen strokes as page coordinates with their color and width, and image positions and sizes in layer order in the document. Store original image bytes separately by immutable ID.
-- Images and ink sit at page coordinates, measured from the top left of the text view, and never make text wrap. Command-V puts an image just below the line with the caret. A drop puts it where it lands. Dragging moves an image and its lower right corner resizes it without changing its shape. Both scroll with the page, and the page grows to hold them. Text edits above an image do not move it: Zaid chose free placement over images that follow the text. Images stack in the order they were added, under all ink. A clipboard that also holds text, such as a copied table, pastes as text.
-- Image bytes live in their own `images` table under an immutable ID and are written before the note refers to them. Removing an image from a note leaves its bytes, so undo can bring it back. At launch, images that no note and no earlier version mentions are deleted. While any note cannot be read, none are, because its image IDs may be lost. A note that refers to a missing image shows a placeholder and keeps the reference. Meeting recordings from an earlier build stay in an `audio` table until their note is erased, and backups include them. This version cannot play them.
-- Write new assets before committing references. Commit document edits and searchable text together. Autosave drafts privately and saved notes in place. Flush on hide, close and quit. Never dismiss a failed explicit save as successful. Retain unsaved work for retry and keep the last good revision.
-- Autosave after a short delay. Before an edit overwrites a saved note, keep what it held as a version if the last edit was a minute ago or the last version ten minutes ago. Versions go 30 days after they were kept, and with the note when it is erased. Copy the database file once a day while no write can run, which includes images and history. Open and check the copy before it counts as a backup, and only then remove backups older than 30 days. While any note cannot be read, remove none, because an old backup may hold the last good copy. An unreadable note stays in the file as it is and nothing is saved over it. Restoring a backup copies and checks it next to the library, adds typing the library would not take as drafts, backs up the current notes, and then lets the two files trade places in one step. Open notes close only after the restored file has opened, so any failure before that changes nothing. A current file that fails its check is first copied to the Backups folder as it is, and without that copy the restore stops. Damage to the history never stops a note from being saved. Same-disk backups help with accidental edits but cannot cover loss of the Mac.
-- Restore an old version as a new revision. Archive keeps content searchable. Trash excludes notes from search, cancels reminders and allows restore or permanent deletion for 30 days. Purge expired live data, history and unreferenced assets. Explain that older backup copies can survive until rotation, which waits while any note cannot be read.
+- A note has an ID, draft or saved status, optional title, edit time, pinned and archived flags, deletion date, accent, optional bookmark, optional capture source and a list of lowercase tags. Bookmarks, with their color and parent, are stored together as one list in the `bookmarks` table.
+- Text is stored as plain text, with bullets and checklist boxes as characters in it. Bold ranges, headings and stable checklist item IDs are beside it in a versioned `format` field, which plain notes do not have.
+- Images and ink sit at page coordinates from the top left of the text view and never make text wrap. Zaid chose free placement, so editing text does not move an image. Command-V puts an image just below the caret's line, and a drop puts it where it lands. Images stack in the order they were added, under all ink. A clipboard that also holds text pastes as text.
+- Image bytes have an immutable ID in the `images` table and are written before the note refers to them. Removing an image from a note leaves its bytes, so undo works. At launch, images that no note or earlier version mentions are deleted. A missing image shows a placeholder and keeps its reference.
+- Recordings from an earlier build stay in the `audio` table until their note is erased, and backups include them. This version cannot play them.
 
-## Capture with source
+### Saving
 
-The original Service still receives selected text from macOS and opens a new draft. Quick Capture creates an independent saved note without restoring other windows. A screenshot taken within two minutes of the last one joins the same note instead. It uses a registered shortcut and a nonactivating panel per display. The chooser keeps the two actions explicit so an old selection cannot override a request for a screenshot. It never copies from another app or watches the clipboard.
+Edits save after a short delay, and on hide, close and quit. A note and its searchable text are committed together. A failed save is never dismissed as successful: the work is kept for retry.
 
-Text asks for Accessibility only on use. It reads the focused selection and checks its ancestors for a secure field and the containing web page. Area requests screen access only after a valid drag. ScreenCaptureKit takes one frame of the rectangle in display-local points at the display's backing scale. The image and note commit together. Vision starts after the commit and refreshes an open search when words arrive.
+### Notes that cannot be read
 
-An optional source in the note document holds the capture time, app name and bundle identifier, title and web or file URL. Each screenshot also stores its own source on the image. A screenshot gets a link only when the focused window matches the crop's owner and frame. A region spanning windows can have no single source. Changing apps cancels the chooser. Missing links do not block saving. The source stays outside the note's title, body, OCR and answer inputs. It follows the note through backups and deletion. Source links are opened only by user action. Like the note, their addresses and titles are stored unencrypted.
+They stay in the file as they are, and nothing is saved over them. Flono reports them, and backups include them. While any exist, no backup and no unused image is removed, because an old backup may hold the last good copy and the image IDs may be lost.
 
-## Retrieval and reminders
+### History and deletion
 
-Use SQLite FTS5 for title, content and recognized image text. Run Vision OCR locally after paste. Return text matches immediately while recognition finishes. Rank exact titles, matching phrases and prefixes ahead of approximate matches. Try a bounded typo fallback on weak results. Support tag filters, keyboard navigation and jumping to the matching passage or image. Evaluate offline topic matching separately with real examples such as "winter goals" versus "things to accomplish during break". Do not assume keyword search understands synonyms.
+- Before an edit overwrites a saved note, the old state becomes a version if the note has none yet, the last edit was at least a minute ago, or the last version at least ten minutes ago. Versions last 30 days, or until the note is erased. Restoring one creates a new revision. Damaged history never stops a save.
+- Deleted notes leave search and lose their reminders. They can be restored or erased for 30 days, then go. Older backups can still hold them.
 
-The index covers the title and text of saved notes, archived ones included, and leaves out drafts and deleted notes. SQLite triggers update it in the same transaction as the note. Results come in this order: the exact title, a title that starts with the search, a title that contains it, text that contains it as a phrase, then notes with the words apart. A word matches the start of words, and the inside of words when there are fewer than eight results. Typos are tried only when nothing matches: one wrong letter from four letters up, two from eight, with the first letter right. Pins do not affect the order of results. The library uses the same search within the selected bookmark and also checks the open note as it is typed. In scripts such as Arabic and Chinese, the inside of words counts however many results there are. Searches of more than six words match only the start of words and skip typos. If the index cannot be used, search reads the notes themselves. A damaged index is dropped so that saving still works, and the next launch builds a new one. If SQLite cannot drop it, which takes damage to the settings of the index, search keeps reading the notes and the old words stay in the file.
+### Backups
 
-The notes list also answers questions. `Reader` splits each note into lines and parts once and keeps them, so a typed word is compared with every different word only once. A line scores by how close the words asked for stand to the value: in the same part, the same line, the title, or elsewhere in the note. Rules pick the value by the shape the question suggests, such as a phone number, a date or a password. Every value is copied word for word. It is called an answer only when all words are near it and no other part of the line fits better. If one line has both the old and the new value, the new one is taken. A line that says "now" or "changed" goes before an older answer, and if it misses a word that was asked for, or the older fact is in a note edited later, neither is called an answer. These rules miss some changes: with `Confirmation: KX72QP` and then `New one: QQ81PL`, the old code is still given as the answer ([#90](https://github.com/zaid-brk/flono/issues/90)). Otherwise the line shows as one of the closest, without a marked value and without Command-C. On blind tests with made-up notes, Apple's on-device model made the results worse and invented answers, so it is not used.
+- The database file is copied once a day while no write can run. The copy is opened and checked before it counts, and only then are backups older than 30 days removed.
+- Restoring copies and checks the backup next to the library, adds typing the library would not take as drafts, backs up the current notes, then swaps the two files in one step. Open notes close only after the restored file has opened, so an earlier failure changes nothing.
+- A current file that fails its check is first copied to Backups as it is. Without that copy the restore stops.
+- Backups are on the same disk, so they do not cover loss of the Mac.
 
-Pull is the same list and the same search, opened by its own global shortcut. It starts as an empty field, shows every answer before any title, and puts the exact value above the title, the edit date and the source line. It also covers remembered answers and, when one is connected, a folder of screenshots. Return copies only an answer, never one of the closest lines. With Direct Paste on, it pastes the answer into the field that had the focus. Zaid chose Option-Command-K because Command-K searches inside Flono. If another app already holds the shortcut, the menu says so and offers others. When it closes over another app, no note may take the keyboard, because macOS would otherwise give it to an open note.
+## Capture
 
-Words in images are read with Vision, on the Mac and off the main thread, one image at a time. An image never changes, so it is read once and its words are kept beside it under the same ID, also when there are none. Images from before this feature are read after the next launch. The index has a column for them, filled from the images a note has at that moment: taking an image out, deleting the note or undoing that is right without reading anything again. A word in an image counts for less than one in the text. The result shows the line in the image, and opening it scrolls to the image and outlines it without taking the keyboard. The words go at the launch after their image does. Locked notes must be left out of this when locking is added.
+Quick Capture creates a separate saved note without restoring other windows. A screenshot taken within two minutes of the last one joins its note. The chooser keeps Text and Area apart, so an old selection cannot replace a requested screenshot. It never copies from another app or watches the clipboard. Changing apps cancels it.
 
-Each reminder belongs to a note and optionally a stable checklist item. Store the due time and, for a repeating one, its rule and rounds. No time zone or notification ID is stored. Use a manual picker for one-time, daily, weekly, monthly and custom reminders. Ask for permission on first use. Show overdue and upcoming items even when permission is denied. Clicking a notification opens the exact note and focuses its item after any required authentication.
+Text asks for Accessibility only on use. It reads the focused selection and checks its ancestors for a secure field and the containing web page. Area asks for screen access only after a valid drag. ScreenCaptureKit takes one frame of the rectangle at the display's scale. The image and note are committed together, then Vision reads the words and refreshes an open search.
 
-One-time reminders are stored in the note as a moment in time and an optional item ID, so they keep that moment when the time zone changes. A reminder counts while its note is saved and not deleted and its item is unchecked. That is worked out from the note each time, so unchecking an item, undo and restoring a note bring its reminder back. After every change, at launch, after sleep and once an hour, the app compares the alerts macOS holds with the reminders that count, then adds and cancels the difference. macOS delivers alerts by itself, also when the app is not running. An alert is named after its note, item and time, which prevents duplicates and tells a click where to go. Alerts for a note that cannot be read are kept, since its reminder is unknown. Overdue reminders stay in the menu until the item is checked or the reminder is cleared. A reminder that fell due while notifications were off is not alerted later.
+A capture source holds the time, app name and bundle ID, window title and web or file URL. Each screenshot has its own. A screenshot gets a link only when the focused window matches the crop's owner and frame, and a region spanning windows can have no single source. A text capture takes the link of the page or document it came from, when the app gives one. A missing link never blocks saving. The source is kept out of the title, text, OCR and answers, and opens only when the user asks.
 
-Checking a recurring item completes only that occurrence. Cancel its outstanding alert and retain the next occurrence. Reset the checkbox at the next scheduled time, including after sleep or relaunch. Reconcile after edits, deletion, time changes and wake. Test daylight saving changes, missed occurrences and month-end dates. Avoid duplicate alerts.
+## Search
 
-A repeating reminder also stores its rule, its start, the round to be done and, once that is done, the next round. These are clock times without a time zone, so 9:00 stays 9:00 when the clocks change or the Mac travels. Rounds are counted from the start, which brings a monthly reminder back to the 31st after a short month. A time that is skipped in spring comes an hour later. Missed rounds count as one, the latest. Unchecking an item before the next round brings the current one back. A round that comes does not count as an edit, so the note keeps its place in the list. For a whole note, unchecking the items each round is a choice in the picker and is off at first. Items with their own repeating reminder are left out of it. Open notes settle their rounds themselves and the store does it for the others. Besides the current round, macOS holds alerts for the next eight of each reminder, within the limit of 64 in all, so they keep coming for a while when the app is not running. The boxes open at the next launch then.
+SQLite FTS5 covers the title, text and image words of saved notes, archived ones included. Drafts and deleted notes are left out. Triggers update the index in the note's own transaction.
 
-## Privacy and recovery
+- Order: exact title, title that starts with the search, title that contains it, text that contains it as a phrase, then notes with the words apart. Pins do not matter. A word in an image counts for less than one in the text.
+- A word matches the start of words. It also matches inside words when there are fewer than eight results, or always in scripts such as Arabic and Chinese.
+- Typos are tried only when nothing matches: one wrong letter from four letters up, two from eight, with the first letter right.
+- Search does not understand synonyms.
+- More than six words match only the start of words and skip typos.
+- The library uses the same search within the selected bookmark and also checks the open note as it is typed.
+- If the index cannot be used, search reads the notes themselves. A damaged index is dropped so that saving works, and the next launch builds a new one. If SQLite cannot drop it, search keeps reading the notes and the old words stay in the file.
 
-Keep all content local. Use generic notification text. Locking is planned and not built yet, so everything below about locked or protected notes describes the plan. For locked notes, encrypt the title, document, drawings, attachments and history with a per-note key protected by Keychain authentication. Exclude protected content from the general search index, OCR cache, previews and window restoration metadata. Locking an existing note must also address earlier plaintext copies and backup retention. Do not claim retroactive erasure.
+Vision reads images on the Mac, off the main thread, one at a time. An image never changes, so it is read once and its words are kept under its ID, also when there are none. The words go at the launch after their image does.
 
-On hide or close, obscure protected views immediately, finish encrypted writes, clear undo and decrypted view state and require fresh authentication before revealing content. Test failed authentication and write failure together. Resolve recovery on a replacement Mac before enabling protected backups. A local key alone may leave restored data unreadable. Keep passwords in a password manager.
+## Pull
 
-## Implementation and acceptance gates
+Pull is the notes list and its search, opened over any app. It shows every answer before any title. It also covers remembered answers and a chosen screenshots folder. Command-K shows answers too.
 
-Each stage ends with a demonstration on Zaid's Mac. These are planned checks, not completed results.
+`Reader` splits notes into lines and parts once and keeps them. A line scores by how close the asked words stand to the value: same part, same line, title, or elsewhere. Rules pick the value by the shape the question suggests, such as a phone number or date. Every value is copied word for word.
 
-| Stage | Deliverable | Pass condition |
-| --- | --- | --- |
-| 1 | Menu bar, shortcut and plain-text panels with durable drafts | Toggle three panels repeatedly across Spaces and full screen. Verify the first keystroke lands, Control shortcuts still work, closing one leaves the others alone and focus returns correctly. Recover a draft after forced quit. Test denied permissions and a disconnected display. |
-| 2 | Approved appearance, library and saved notes | Check light and dark surfaces over real apps, opacity, keyboard focus, collapsed strips and reduced motion. Exercise every close choice, autosave, pinning, tags, archive, trash and selected-text capture. |
-| 3 | Rich editor | Round-trip formatting, headings, bullets, checklists, pasted images and colored variable-width ink through undo, resize, scrolling and relaunch. Confirm no clipping or lost attachments. |
-| 4 | Retrieval | Search a 10,000-note test library offline. Verify typo, tag, old passage and screenshot queries, duplicates, edits and deleted entries. Check that opening a result preserves an active draft. |
-| 5 | Reminders | Receive a real notification, open its item, complete a recurring task and verify the next reset. Repeat across sleep, restart and denied notifications. |
-| 6 | Recovery and protected notes | Restore history and a complete backup into a clean test library. Verify Touch ID, automatic relocking and no protected text in general search, previews, notifications or new plaintext backups. |
-| 7 | Daily use | Review actual launch, memory, CPU and search traces. Use for a week, record friction and fix regressions before deciding on distribution or sync. |
+It is called an answer only when all words are near it and no other part of the line fits better. If one line has the old and the new value, the new one is taken. A line that says "now" or "changed" goes before an older answer. If that line misses an asked word, or the older fact is in a note edited later, neither is an answer. Otherwise the line shows as one of the closest, with no marked value and nothing to copy.
 
-Proposed performance targets on the test Mac are under 100 ms from the second Control release to an editable warm panel and under 100 ms from a query change to first text results at the 95th percentile. Measure at least 100 trials per path. Measured on 2026-12-20 with 10,000 made-up notes and the release build that `build-app.sh` makes: a note is on screen 36 ms after the shortcut and results take 90 ms, both at the 95th percentile. The words already typed are remembered until a note changes, because looking inside every word of the library for each of them took most of that time. Record cold launch separately. Sample idle CPU, wakeups and resident memory with zero, one and three panels and after closing image-heavy notes. Investigate sustained idle work or retained image buffers before setting a memory budget.
+The rules still miss some changes. With `Confirmation: KX72QP` and then `New one: QQ81PL`, the old code is given as the answer ([#90](https://github.com/zaid-brk/flono/issues/90)). Apple's on-device model was tried on blind tests. It made results worse and invented answers, so it is not used.
 
-## Technical references
+Return copies only an answer, or pastes it into the field that had the focus when Direct Paste is on. When Pull closes over another app, no note may take the keyboard, because macOS would otherwise give it to an open one. If another app holds the shortcut, the menu says so and offers others. Zaid chose Option-Command-K because Command-K searches inside Flono.
+
+## Reminders
+
+A reminder belongs to a note and optionally to a checklist item. It counts while the note is saved and not deleted and the item is unchecked. That is worked out from the note each time, so undo and restore bring it back.
+
+- After every change, at launch, after sleep and once an hour, Flono compares the alerts macOS holds with the reminders that count, then adds and cancels the difference. macOS delivers alerts also when Flono is not running.
+- An alert is named after its note, item and time. That prevents duplicates and tells a click where to go. Its text is generic. Alerts for a note that cannot be read are kept.
+- Permission is asked on first use. Overdue and upcoming reminders show in the menu without it, and overdue ones stay until the item is checked or the reminder is cleared. One that fell due while notifications were off is not alerted later.
+- A one-time reminder is a moment in time and does not move with the time zone.
+- A repeating one stores its rule, its start, the round to be done and, once that is done, the next round. These are clock times without a zone, so 9:00 stays 9:00. Rounds count from the start, which brings a monthly reminder back to the 31st after a short month. A time skipped in spring comes an hour later. Missed rounds count as one, the latest.
+- Checking a repeating item ends only that round, and its box opens at the next. Unchecking it before then brings the round back. A new round does not count as an edit. For a whole note, unchecking all items each round is a choice and is off at first. Items with their own repeating reminder are left out.
+- Flono queues at most 64 alerts, because macOS may keep no more. Every reminder gets its next alert first. The rest go to later rounds of repeating ones, up to eight each. Boxes that should have opened while it was closed open at the next launch.
+
+## Planned: locked notes
+
+Not built ([#16](https://github.com/zaid-brk/flono/issues/16)). Until then, passwords belong in a password manager. The constraints when it is built:
+
+- Encrypt the title, text, drawings, images and history with a per-note key protected by Keychain and Touch ID.
+- Keep locked content out of search, the image words, Pull, previews, notifications, saved window state and new plaintext backups. Use a neutral label for its title.
+- On hide, close or screen lock: cover the note at once, finish encrypted writes, clear undo and decrypted state, and ask again before showing it.
+- Deal with older plaintext copies and backups when an existing note is locked. Do not claim they are erased.
+- Settle recovery on a new Mac first. A key that exists only on one Mac can leave backups unreadable.
+
+## Speed
+
+Targets at the 95th percentile, over at least 100 trials: under 100 ms from the second Control release to an editable warm panel, and under 100 ms from a query change to the first results.
+
+Measured on 2026-12-20 with 10,000 made-up notes and the release build: 36 ms and 90 ms. Results for the words already typed are remembered until a note changes, because looking inside every word took most of that time. Idle CPU, wakeups and memory still need measuring ([#17](https://github.com/zaid-brk/flono/issues/17)).
+
+## References
 
 - [AppKit window behavior across Spaces](https://developer.apple.com/documentation/appkit/nswindow/collectionbehavior-swift.struct/canjoinallspaces)
 - [AppKit global event monitoring and permission limits](https://developer.apple.com/documentation/appkit/nsevent/addglobalmonitorforevents(matching:handler:))
