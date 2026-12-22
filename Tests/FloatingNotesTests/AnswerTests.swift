@@ -180,7 +180,8 @@ final class AnswerTests: XCTestCase {
             ("mom birthday", "Mom\nBirthday: June 4\nChanged number Jan 6", "June 4"), ("lab phone", "Laboratory\nPhone: 555-018-7711", "555-018-7711"),
         ] { XCTAssertEqual(facts(query, text).filter(\.isAnswer).map(\.value), [value], "\(query): \(text)") }
         for (query, text) in [("doctor number", "Google doc\nNumber: 4471"), ("dentist appointment", "Dentist\nAppointment: Feb 9\nMoved to Feb 16"),
-                              ("dentist appointment", "Dentist\nAppointment: Feb 9\nChanged: Feb 16")] {
+                              ("dentist appointment", "Dentist\n- Appointment: Feb 9\n- Changed: Feb 16"),
+                              ("dentist appointment", "Dentist\nAppointment: Feb 9\nCorrection: Feb 16")] {
             XCTAssertEqual(facts(query, text).filter(\.isAnswer), [], text)
         }
         XCTAssertEqual(facts("hotel reference", "Reference letters\nHotel: 5512").filter(\.isAnswer), [])
@@ -258,7 +259,10 @@ final class AnswerTests: XCTestCase {
         // Every answer looks at the lines below it.
         try add("Garage", ((0..<50).map { "Garage door code 77\($0)" } + (0..<2000).map { "Filter replaced Jan \($0 % 28 + 1), 2026, swept the floor" }).joined(separator: "\n"))
         try add("Apartment", (0..<2000).map { "Jan \($0 % 28 + 1), 2026: rent $1,450 paid by check" }.joined(separator: "\n"))
-        for query in ["apartment rent", "garage door code", "gate", "work email", "work link", "work price", "work address", "when work", "work phone", "work code", "key"] {
+        for (title, line) in [("Dentist", "went fine"), ("Sertraline", "now 50mg")] {
+            try add(title, (0..<2000).map { "\(title) Jan \($0 % 28 + 1), \(1900 + $0 / 28) \(line)" }.joined(separator: "\n"))
+        }
+        for query in ["when dentist", "when sertraline", "apartment rent", "garage door code", "gate", "work email", "work link", "work price", "work address", "when work", "work phone", "work code", "key"] {
             let start = Date()
             _ = try ask(query)
             XCTAssertLessThan(Date().timeIntervalSince(start), 1, query)

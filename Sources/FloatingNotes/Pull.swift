@@ -129,7 +129,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
     func known(_ words: Set<String>) -> Set<Int> { Set(words.compactMap(vocabulary.known)) }
     let generic = known(Asked.generic.union(["numbers", "codes"])), references = known(referring), reference = known(["reference"]), plain = known(labels.union(places).union(Asked.shapes.keys))
     let replacing = changes.union(moves).union(known(correcting)), linking = replacing.union(known(joining.union(cues).union(labels).union(["use", "from", "they", "with"])))
-    let replaced = known(["was", "from", "wrong", "replaced", "not"]), pointing = known(["now", "new", "to", "is", "instead"]), moved = known(["moved", "pushed", "rescheduled", "postponed", "rebooked"])
+    let replaced = known(["was", "from", "wrong", "replaced", "not"]), pointing = known(["now", "new", "to", "is", "instead"]), stamps = known(["updated", "update", "changed", "replaced"])
     func isAsked(_ word: Int) -> Bool { tables.contains { $0[word] > 0 } }
     func isOther(_ word: Int) -> Bool { !isAsked(word) && !plain.contains(word) }
     /// "Booking reference" and "reference numbers" are about references. "Reference letters" is about letters.
@@ -156,8 +156,9 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
     func corrections(in line: Parts.Line) -> [String] {
         guard line.words.contains(where: replacing.contains) else { return [] }
         let dates = Shape.date.all(in: line.text).map(\.range)
-        // "Updated Jan 6" only says when the note was edited.
-        let isMove = line.words.contains { pointing.contains($0) || moved.contains($0) } || line.text.lowercased().hasPrefix("changed:")
+        // "Updated Jan 6" only says when the note was edited. "Changed: Feb 16" gives a new date.
+        let isStamp = line.words.allSatisfy { !pointing.contains($0) && (!replacing.contains($0) || stamps.contains($0)) }
+            && line.clauses.first?.text.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("changed:") != true
         var values = [String](), isOld = false
         for clause in line.clauses {
             var before: Parts.Piece?
@@ -167,7 +168,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
                 let at = NSRange(location: clause.start + piece.range.location, length: piece.range.length)
                 let bare = piece.text.trimmingCharacters(in: trimmed)
                 if dates.contains(where: { NSIntersectionRange($0, at).length > 0 }) {
-                    if asked.shape == .date, !isOld, isMove { values.append(bare) }
+                    if asked.shape == .date, !isOld, !isStamp { values.append(bare) }
                 } else if bare.contains(where: \.isNumber) || (bare.count >= 5 && bare.allSatisfy(\.isUppercase) && before.map { $0.text.hasSuffix(":") || $0.words.contains(where: pointing.contains) && !$0.words.contains(where: changes.contains) } == true) {
                     // "Updated 2026" says when.
                     let isYear = bare.range(of: #"^(?:19|20)\d{2}$"#, options: .regularExpression) != nil && !line.words.contains(where: pointing.contains)
@@ -182,36 +183,28 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
         }
         return values
     }
-    /// Whether a line further down replaces the value, and not one that stands closer to it.
-    func isReplacedBelow(_ value: String, _ number: Int, in lines: [Parts.Line], _ known: inout Below) -> Bool {
-        // A log says the same value on every line. What was found for the first holds for those up to where that search ended.
-        if let last = known.searches[value], number < last.end { return last.isReplaced }
-        let (isReplaced, end) = search(value, number, in: lines, &known.values)
-        known.searches[value] = (end, isReplaced)
-        return isReplaced
-    }
-    func search(_ value: String, _ number: Int, in lines: [Parts.Line], _ known: inout [Int: [String]]) -> (isReplaced: Bool, end: Int) {
+    /// Whether one of the next lines replaces the value, and not one that stands closer to it.
+    func isReplacedBelow(_ value: String, _ number: Int, in lines: [Parts.Line], _ below: inout Below) -> Bool {
+        if below.new.isEmpty { below.new = lines.map(corrections) }
+        // Nobody corrects a value from far away, and a log can have thousands of lines.
+        guard let last = lines.indices[(number + 1)...].prefix(50).last(where: { !below.new[$0].isEmpty }) else { return false }
         func isMoney(_ text: String) -> Bool { text.contains { "$\u{20AC}\u{A3}".contains($0) } }
         func hasLetter(_ text: String) -> Bool { text.contains(where: \.isLetter) }
         func isClock(_ text: String) -> Bool { text.contains(":") || text.lowercased().hasSuffix("m") }
-        func isLike(_ other: String) -> Bool { isMoney(other) == isMoney(value) && other.contains(":") == value.contains(":") && abs(other.count - value.count) <= (hasLetter(other) == hasLetter(value) ? 2 : 1) }
-        for row in lines.indices[(number + 1)...] {
-            let line = lines[row], isChange = line.words.contains(where: replacing.contains)
-            guard line.image == lines[number].image, !line.isLabel || isChange else { return (false, row) }
-            if isChange {
-                let new = known[row] ?? corrections(in: line)
-                known[row] = new
-                if new.contains(where: { !value.contains($0) && (asked.shape == .date ? isClock(value) || !isClock($0) : isLike($0)) }) { return (true, row) }
-            }
-            // The next change is then about this one.
-            for clause in line.clauses {
-                for piece in clause.pieces where piece.text.contains(where: \.isNumber) {
-                    let other = piece.text.trimmingCharacters(in: trimmed)
-                    if isLike(other), !value.contains(other), hasLetter(other) == hasLetter(value) { return (false, row) }
-                }
-            }
+        let size = value.count, isSum = isMoney(value), isTime = isClock(value), hasColon = value.contains(":"), isMixed = hasLetter(value)
+        func isLike(_ other: String) -> Bool {
+            abs(other.count - size) <= (hasLetter(other) == isMixed ? 2 : 1) && isMoney(other) == isSum && other.contains(":") == hasColon
         }
-        return (false, lines.count)
+        for row in (number + 1)...last {
+            let line = lines[row]
+            guard line.image == lines[number].image, !line.isLabel || line.words.contains(where: replacing.contains) else { return false }
+            if below.new[row].contains(where: { !value.contains($0) && (asked.shape == .date ? isTime || !isClock($0) : isLike($0)) }) { return true }
+            // The next change is then about this one.
+            let numbers = below.numbers[row] ?? line.clauses.flatMap(\.pieces).map(\.text).filter { $0.contains(where: \.isNumber) }.map { $0.trimmingCharacters(in: trimmed) }
+            below.numbers[row] = numbers
+            if numbers.contains(where: { isLike($0) && hasLetter($0) == isMixed && !value.contains($0) }) { return false }
+        }
+        return false
     }
     var found = [(fact: Fact, score: Double, isNews: Bool)]()
     var promising = [(index: Int, anywhere: [Double], score: Double)]()
@@ -680,10 +673,10 @@ private func answer(in clause: Parts.Clause, of line: String, _ asked: Asked, ha
     return before.map { Value(range: run($0).range, fits: true, isUnsure: last - $0 > 2) } ?? nothing
 }
 
-/// What was found under the values of one note: the new values of a line, and for each value where the last search ended.
+/// What each line of one note says, read once: the values it gives in place of others, and all its numbers.
 private struct Below {
-    var values = [Int: [String]]()
-    var searches = [String: (end: Int, isReplaced: Bool)]()
+    var new = [[String]]()
+    var numbers = [Int: [String]]()
 }
 
 private enum Replacement { case none, unclear, value(NSRange) }
