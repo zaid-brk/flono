@@ -373,6 +373,33 @@ final class LibraryIntegrationTests: XCTestCase {
         XCTAssertTrue(note.isKeyWindow)
     }
 
+    @MainActor func testShiftCommandRSetsAReminderInTheLibrary() throws {
+        let note = Note(text: "Call the plumber", saved: true), app = try openLibrary([note])
+        let library = try XCTUnwrap(app.library), panel = try XCTUnwrap(app.embedded), picker = app.picker
+        defer { picker.orderOut(nil) }
+        func press() throws {
+            XCTAssertTrue(library.makeFirstResponder(panel.editor))
+            XCTAssertTrue(library.performKeyEquivalent(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+                timestamp: 0, windowNumber: library.windowNumber, context: nil, characters: "R", charactersIgnoringModifiers: "R", isARepeat: false, keyCode: 15))))
+            XCTAssertTrue(picker.isVisible)
+            XCTAssertTrue(library.frame.intersects(picker.frame))
+        }
+        // The note's own window is empty while the library shows the note. In tests the library cannot have the keyboard.
+        func checkLibraryIsBack() {
+            XCTAssertFalse(picker.isVisible)
+            XCTAssertFalse(panel.isVisible)
+        }
+        try press()
+        picker.cancelOperation(nil)
+        checkLibraryIsBack()
+        XCTAssertEqual(panel.current.due.count, 0)
+        try press()
+        picker.setPressed()
+        checkLibraryIsBack()
+        XCTAssertEqual(panel.current.due.count, 1)
+        XCTAssertTrue(app.embedded === panel)
+    }
+
     @MainActor func testArchivedNotesShowOnlyInASearch() throws {
         let old = Note(text: "tax forms", saved: true, title: "Old", archived: true, tags: ["money"])
         let app = try openLibrary([Note(text: "tax list", saved: true, title: "Current"), old])

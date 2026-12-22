@@ -643,20 +643,23 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private func askForReminder(_ panel: Panel, _ item: UUID?) {
-        let note = panel.current, size = ReminderPicker.size, over = panel.settledFrame
+        let note = panel.current, size = ReminderPicker.size
+        // The editor may be in the library, and then the note's own window is empty and stays hidden.
+        let over = panel === embedded ? library?.frame ?? panel.settledFrame : panel.settledFrame
+        let back: () -> Void = { [weak panel] in panel?.editor.window?.makeKeyAndOrderFront(nil) }
         let words = item.flatMap { panel.editor.words(of: $0) }
             .map { (panel.editor.string as NSString).substring(with: $0) } ?? ""
         tint(picker, note.tint ?? background)
         picker.choose = { [weak panel] reminder in
             panel?.setReminder(reminder, for: item)
-            panel?.makeKeyAndOrderFront(nil)
+            back()
         }
         picker.finishRound = { [weak panel] in
             panel?.finishRound()
-            panel?.makeKeyAndOrderFront(nil)
+            back()
         }
         picker.fit = { [weak self] in self?.placement.fit($0) ?? $0 }
-        picker.cancel = { [weak panel] in panel?.makeKeyAndOrderFront(nil) }
+        picker.cancel = back
         picker.show(words.isEmpty ? note.heading : words, note.due.contains { $0.item == item } ? note.reminders?.first { $0.item == item } : nil,
                     items: item == nil && note.format?.items.isEmpty == false,
                     at: placement.fit(CGRect(x: over.midX - size.width / 2, y: over.maxY - 44 - size.height,
