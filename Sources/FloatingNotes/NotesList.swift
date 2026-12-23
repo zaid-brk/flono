@@ -344,6 +344,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
                     select(max(0, selected))
                     announce("Field unavailable. Press Return again to copy.")
                 }
+            } else if directPaste, let key = NSApp.currentEvent, key.type == .keyDown, key.isARepeat {
+                // Return is still held from a paste that failed. Copying takes a new press.
             } else if !copyAnswer() { NSSound.beep() }
         case #selector(cancelOperation): cancel?()
         case #selector(insertTab):
