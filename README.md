@@ -16,14 +16,14 @@ There is no public download yet. Zaid sends you a file named `Flono.zip`. It hol
 
 1. Double-click `Flono.zip` to unzip it.
 2. Open the Flono folder it makes and drag the Flono app to your Applications folder.
-3. Open Flono. macOS says it could not check the app. Choose **Done**, not Move to Trash.
+3. Open Flono. macOS says it could not check the app. Choose **Done** (OK or Cancel on macOS 14), not Move to Trash.
 4. Open System Settings, choose **Privacy & Security** and scroll down to Security.
 5. Next to the message about Flono, choose **Open Anyway**. The button stays for about an hour after you try to open the app. If it is gone, open Flono again.
 6. Confirm with your password or Touch ID.
 
 macOS shows this warning because Flono is not registered with Apple. You only do this once for each copy you download.
 
-On the first launch a small panel shows the shortcuts and has a button to each permission's settings. After that, look for the note icon in the menu bar. Flono has no Dock icon.
+If you have no notes yet, a small panel shows the shortcuts and has a button to each permission's settings. It appears once. After that, look for the note icon in the menu bar. Flono has no Dock icon.
 
 ### Permissions
 
@@ -36,6 +36,8 @@ All of them are optional. Notes, the library, search, Pull and drawing work with
 | Notifications | Alerts for reminders. Flono asks when you set the first one. Without it, reminders still show in the menu. |
 
 macOS may ask you to reopen Flono after you allow screen recording.
+
+If Double Control stops after an update, select Flono under Privacy & Security > Accessibility, remove it with the minus button and open Flono again.
 
 If you skip Accessibility, open Shortcut in Flono's menu and pick Option-Command-N or Control-Shift-N to show your notes. Menu only turns the shortcut off. While Double Control lacks Accessibility, the menu also has an entry that opens the first panel again.
 

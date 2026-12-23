@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>How to open Flono</title>
+<style>
+:root { color-scheme: light dark; --ink: light-dark(#17211c, #e8eee9); --soft: light-dark(#55635b, #9dada3); --paper: light-dark(#f3f6f3, #141a17); --line: light-dark(#cfd8d1, #2c3831); --pine: light-dark(#1f5a41, #8fd0b0); }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.5 -apple-system, sans-serif; }
+main { max-width: 560px; margin: 0 auto; padding: 64px 24px; }
+h1 { font-size: 34px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 32px; }
+ol { list-style: none; margin: 0; padding: 0; counter-reset: n; }
+li { counter-increment: n; border-top: 1px solid var(--line); padding: 18px 0 18px 40px; position: relative; }
+li::before { content: counter(n); position: absolute; left: 0; color: var(--soft); font-variant-numeric: tabular-nums; }
+a { display: inline-block; margin-top: 12px; padding: 8px 14px; border-radius: 6px; background: var(--pine); color: var(--paper); text-decoration: none; font-weight: 500; }
+a:active { transform: translateY(1px); }
+a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+p { color: var(--soft); font-size: 14px; margin: 6px 0 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>How to open Flono</h1>
+<ol>
+<li>Drag <b>Flono</b> into your Applications folder.</li>
+<li>Open it there. macOS says it could not check the app. Choose <b>Done</b> (OK or Cancel on macOS 14), not Move to Trash.</li>
+<li>In Privacy &amp; Security, scroll down to Security and click <b>Open Anyway</b>. It is there for about an hour after step 2.
+<br><a href="x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security">Open Privacy &amp; Security</a>
+<p>If the button does nothing: Apple menu, System Settings, Privacy &amp; Security.</p></li>
+<li>Confirm that you want to open it, with your password or Touch ID if asked. Flono opens and shows you the rest.</li>
+</ol>
+<p>Needs macOS 14 or later and an Apple chip (M1 or later). You do this once per version.</p>
+<p>If a shortcut stops after an update: in Privacy &amp; Security, Accessibility, select Flono, remove it with the minus button and open Flono again.</p>
+</main>
+</body>
+</html>
