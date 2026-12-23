@@ -14,16 +14,16 @@ You need macOS 14 or later and a Mac with an Apple chip (M1 or later). To check,
 
 There is no public download yet. Zaid sends you a file named `Flono.zip`. It holds the app and a page named `How to open Flono.html` with these same steps.
 
-1. Double-click `Flono.zip` to unzip it.
+1. Double-click `Flono.zip` to unzip it. If you already see a Flono folder, skip this step.
 2. Open the Flono folder it makes and drag the Flono app to your Applications folder.
 3. Open Flono. macOS says it could not check the app. Choose **Done** (OK or Cancel on macOS 14), not Move to Trash.
 4. Open System Settings, choose **Privacy & Security** and scroll down to Security.
 5. Next to the message about Flono, choose **Open Anyway**. The button stays for about an hour after you try to open the app. If it is gone, open Flono again.
-6. Confirm with your password or Touch ID.
+6. If macOS asks again, choose Open Anyway (Open on macOS 14). Then confirm with your password or Touch ID if asked.
 
 macOS shows this warning because Flono is not registered with Apple. You only do this once for each copy you download.
 
-If you have no notes yet, a small panel shows the shortcuts and has a button to each permission's settings. It appears once. After that, look for the note icon in the menu bar. Flono has no Dock icon.
+If you have no notes yet, a small panel shows the shortcuts and has buttons that open the settings for Accessibility and Screen Recording. It appears once. After that, look for the note icon in the menu bar. Flono has no Dock icon.
 
 ### Permissions
 
@@ -95,7 +95,7 @@ Paste an image or drag one in and place it anywhere on the note. Press Shift-Com
 | Shift-Command-R | Set a reminder |
 | Command-/ | See every shortcut |
 
-The first three work in any app. The others work in a note. Command-F also searches the full list that Command-/ opens.
+The first three work in any app. The others work in a floating note. In the library, Command-F searches your notes, and Command-K and Command-M are not used. Command-F also searches the full list that Command-/ opens.
 
 You can change the first three in Flono's menu:
 
