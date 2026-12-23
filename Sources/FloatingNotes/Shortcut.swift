@@ -76,6 +76,8 @@ final class Shortcut {
     private var callback: (() -> Void)?
     private var pressed = false
     private(set) var binding: Binding = .off
+    /// Double Control started without Accessibility and hears no other app until it starts again.
+    private var deaf = false
     var trusted: () -> Bool = { AXIsProcessTrusted() }
 
     var needsPermission: Bool { binding == .control && !trusted() }
@@ -92,6 +94,17 @@ final class Shortcut {
         pressed = false
         taps = DoubleControl()
         binding = .off
+        deaf = false
+    }
+
+    /// Starts Double Control again once Accessibility is allowed. True if it did.
+    @discardableResult func retry() -> Bool {
+        guard deaf, trusted(), let callback else { return false }
+        stop()
+        binding = .control
+        self.callback = callback
+        observeControl(callback)
+        return true
     }
 
     func start(_ choice: Binding, toggle: @escaping () -> Void) throws {
@@ -143,6 +156,8 @@ final class Shortcut {
         stop()
         binding = choice
         guard choice == .control else { return }
+        callback = toggle
+        deaf = !trusted()
         observeControl(toggle)
     }
 

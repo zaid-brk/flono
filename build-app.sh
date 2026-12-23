@@ -15,6 +15,12 @@ if [ "${1:-}" = "--capture-qa" ]; then
     qa="<key>FlonoQA</key><true/>"
 fi
 app=".build/$name.app"
+if [ "${1:-}" = "--share" ]; then
+    # Apart from the build for this Mac, which has another signature.
+    share=".build/share/Flono"
+    rm -rf .build/share
+    app="$share/Flono.app"
+fi
 resources="$app/Contents/Resources"
 icons=".build/Flono.iconset"
 mkdir -p "$app/Contents/MacOS" "$resources" "$icons"
@@ -52,6 +58,18 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+if [ "${1:-}" = "--share" ]; then
+    # A personal certificate would put its owner's email address in every copy.
+    strip -S -x "$app/Contents/MacOS/Flono"
+    codesign --force --sign - "$app"
+    codesign --verify --strict "$app"
+    cp "Assets/How to open Flono.html" "$share/"
+    if grep -raqF "$HOME" "$share"; then echo "The copy holds a path from this Mac." >&2; exit 1; fi
+    if codesign -dvv "$app" 2>&1 | grep -q "^Authority"; then echo "The copy is signed by a person." >&2; exit 1; fi
+    ditto -c -k --norsrc --keepParent "$share" .build/share/Flono.zip
+    echo ".build/share/Flono.zip"
+    exit
+fi
 # A changing ad hoc signature invalidates macOS privacy approvals on every update.
 identity="${CODESIGN_IDENTITY:-}"
 if [ -z "$identity" ] && [ "$name" = Flono ]; then

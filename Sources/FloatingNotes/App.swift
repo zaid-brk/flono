@@ -49,6 +49,7 @@ final class App: NSObject, NSApplicationDelegate {
     let toast = Toast()
     let cheatSheet = CheatSheet()
     let picker = ReminderPicker()
+    lazy var welcome = Welcome()
     /// Nothing without a bundle, as in tests, and nothing in test runs that share the real app's alerts.
     private var alerts: Alerts?
     var confirm: (_ question: String, _ detail: String) -> Bool = { question, detail in
@@ -171,7 +172,8 @@ final class App: NSObject, NSApplicationDelegate {
             // Once, as the menu goes on saying it.
             let lost = (bookmarksUnread ? ["Bookmarks"] : []) + (unreadable > 0 ? [unreadable == 1 ? "1 note" : "\(unreadable) notes"] : [])
             if !lost.isEmpty { notice(lost.joined(separator: " and ") + " could not be read") }
-            if testing, smokeDirectory == nil { toggle() }
+            let new = smokeDirectory == nil && isNewUser()
+            if testing, smokeDirectory == nil, !new { toggle() }
             let choice = Binding(rawValue: defaults.string(forKey: "shortcut") ?? "") ?? .control
             if !CommandLine.arguments.contains("--smoke-test") {
                 configure(choice)
@@ -180,9 +182,10 @@ final class App: NSObject, NSApplicationDelegate {
                 try? captureWith(captureChoice)
                 for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
                     NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                        MainActor.assumeIsolated { self?.chooser.cancel() }
+                        MainActor.assumeIsolated { self?.chooser.cancel(); self?.shortcut.retry() }
                     }
                 }
+                if new { showWelcome() }
             }
         } catch {
             show(error)
@@ -407,7 +410,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     /// Deleted notes, latest first. Those past their 30 days are erased on the way.
-    private func deletedNotes() throws -> [Note] {
+    func deletedNotes() throws -> [Note] {
         let all = try store.load().filter { $0.deleted != nil }
         let due = all.filter { $0.daysLeft()! <= 0 }
         // A failure here can wait for the next look. Due notes are never shown either way.
@@ -912,7 +915,7 @@ extension App: NSMenuDelegate {
         }
         item("Open at Login", #selector(toggleLogin)).state = SMAppService.mainApp.status == .enabled ? .on : .off
         if shortcut.needsPermission {
-            menu.addItem(withTitle: "Double Control needs Accessibility. Choose a shortcut above.", action: nil, keyEquivalent: "")
+            _ = item("Double Control Needs Accessibility\u{2026}", #selector(showWelcome))
         }
         menu.addItem(.separator())
         if bookmarksUnread { menu.addItem(withTitle: "Bookmarks Could Not Be Read", action: nil, keyEquivalent: "") }

@@ -43,7 +43,8 @@ Swift and AppKit for the whole interface, in one menu bar process with no Dock i
 | Part | Responsibility |
 | --- | --- |
 | App | Menu bar, login setting, commands and activation. |
-| Shortcut | Recognizes two isolated Control taps, cancels on other keys, clicks or held modifiers, and never records typing. Also registers the ordinary shortcuts and reports collisions. |
+| Shortcut | Recognizes two isolated Control taps, cancels on other keys, clicks or held modifiers, and never records typing. Starts again by itself once Accessibility is allowed. Also registers the ordinary shortcuts and reports collisions. |
+| Welcome | Shown once, on a launch with no notes, none deleted and none unreadable. Shows the shortcuts and whether Accessibility and Screen Recording are allowed. Its buttons ask macOS, which lists Flono there, and open that page of System Settings. |
 | Panel | One AppKit panel per open note: frame, focus, displays and group visibility. |
 | Editor and Canvas | Selection, undo, draft status and ordered edits. An AppKit text view with TextKit, and a scrolling overlay for images and ink. |
 | Library and list | The library window and the floating notes list. Navigate by note ID and text range, image ID or checklist item ID. |
