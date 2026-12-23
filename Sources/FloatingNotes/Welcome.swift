@@ -7,6 +7,8 @@ final class Welcome: FloatingPanel {
     /// Runs every second while the panel is open, as macOS does not say when a permission changes.
     var check: (() -> Void)?
     var start: (() -> Void)?
+    /// After closing without a new note, gives the keyboard back.
+    var done: (() -> Void)?
     private(set) var textButton = TabButton(), screenButton = TabButton()
     let noteButton = TabButton()
     private var allowed = [NSTextField]()
@@ -60,7 +62,7 @@ final class Welcome: FloatingPanel {
         place("Accessibility", 13, .medium, .labelColor, 20, 178, 230)
         place("Double Control and capturing text", 11, .regular, .secondaryLabelColor, 20, 197, 230)
         place("Screen Recording", 13, .medium, .labelColor, 20, 226, 230)
-        place("Capturing an area. Flono may need to reopen.", 11, .regular, .secondaryLabelColor, 20, 245, 250)
+        place("Capturing an area. Flono may reopen.", 11, .regular, .secondaryLabelColor, 20, 245, 250)
         line(278)
         set(textButton, "Open Settings", #selector(allowText), 184)
         textButton.setAccessibilityLabel("Open Accessibility settings")
@@ -95,20 +97,33 @@ final class Welcome: FloatingPanel {
     // Asking puts Flono in the list there, so only the switch is left.
     @objc func allowText() {
         access.askForText()
+        moveAside()
         open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
     @objc func allowScreen() {
         access.askForScreen()
+        moveAside()
         open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
     }
 
+    /// The switches in System Settings are on its right side.
+    private func moveAside() {
+        guard let area = screen?.visibleFrame else { return }
+        setFrameOrigin(CGPoint(x: area.minX + 16, y: frame.minY))
+    }
+
     @objc func newNote() {
-        dismiss()
+        close()
         start?()
     }
 
     func dismiss() {
+        close()
+        done?()
+    }
+
+    override func close() {
         timer?.invalidate()
         orderOutToOtherApp()
     }
@@ -126,17 +141,19 @@ extension App {
     /// True once, for someone without any notes. Someone who has notes knows Flono.
     func isNewUser() -> Bool {
         guard !defaults.bool(forKey: "welcomed") else { return false }
-        guard store.unreadable.isEmpty, let notes = try? savedNotes(), let deleted = try? deletedNotes() else { return false }
+        // Drafts and deleted notes too.
+        guard let notes = try? store.load(), store.unreadable.isEmpty else { return false }
         defaults.set(true, forKey: "welcomed")
-        return notes.isEmpty && deleted.isEmpty
+        return notes.isEmpty
     }
 
-    /// In the corner below the menu bar icons, where it does not cover System Settings.
+    /// In the corner below the menu bar icons.
     @objc func showWelcome() {
         let layout = placement, screen = layout.fallback, size = welcome.frame.size
         tint(welcome, background)
         welcome.check = { [weak self] in self?.shortcut.retry() }
         welcome.start = { [weak self] in self?.newNote() }
+        welcome.done = { [weak self] in self?.returnFocus() }
         welcome.fill(shortcut.binding, pullShortcut.binding, captureShortcut.binding)
         welcome.show(at: layout.fit(CGRect(x: screen.maxX - size.width - 16, y: screen.maxY - size.height - 16,
                                            width: size.width, height: size.height)))

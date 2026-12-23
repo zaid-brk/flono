@@ -267,7 +267,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     // Alerts activate this app. Once no note is visible, step aside so the previous app gets the keyboard back.
-    private func returnFocus() {
+    func returnFocus() {
         guard library?.isVisible != true, !panels.contains(where: { $0.isVisible }), NSApp.modalWindow == nil,
               NSWorkspace.shared.frontmostApplication == .current else { return }
         NSApp.hide(nil)
@@ -410,7 +410,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     /// Deleted notes, latest first. Those past their 30 days are erased on the way.
-    func deletedNotes() throws -> [Note] {
+    private func deletedNotes() throws -> [Note] {
         let all = try store.load().filter { $0.deleted != nil }
         let due = all.filter { $0.daysLeft()! <= 0 }
         // A failure here can wait for the next look. Due notes are never shown either way.

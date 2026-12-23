@@ -26,7 +26,8 @@ final class WelcomeTests: XCTestCase {
         XCTAssertTrue(app.isNewUser())
         XCTAssertFalse(app.isNewUser())
         app.defaults.removeObject(forKey: "welcomed")
-        try app.store.flush(Note(text: "Milk", saved: true, title: "Shop"))
+        // A draft counts.
+        try app.store.flush(Note(text: "Milk", saved: false, title: "Shop"))
         XCTAssertFalse(app.isNewUser())
         XCTAssertTrue(app.defaults.bool(forKey: "welcomed"))
     }
@@ -64,11 +65,15 @@ final class WelcomeTests: XCTestCase {
         XCTAssertTrue(shortcut.retry())
         XCTAssertEqual(shortcut.binding, .control)
         XCTAssertFalse(shortcut.retry())
-        allowed = false
-        try shortcut.start(.control) {}
-        try shortcut.start(.off) {}
-        allowed = true
-        XCTAssertFalse(shortcut.retry())
+        // Another choice made in the meantime stays.
+        for choice in [Binding.off, .command] {
+            allowed = false
+            try shortcut.start(.control) {}
+            try shortcut.start(choice) {}
+            allowed = true
+            XCTAssertFalse(shortcut.retry())
+            XCTAssertEqual(shortcut.binding, choice)
+        }
     }
 
     /// Draws the panel into a file without showing it: FLONO_DRAW=/some/folder swift test --filter testDraw

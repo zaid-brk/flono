@@ -150,6 +150,7 @@ final class Shortcut {
             registered = token
             pressed = false
             binding = choice
+            deaf = false
             callback = toggle
             return
         }
