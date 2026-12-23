@@ -34,7 +34,7 @@ Saving, showing a window and unlocking a note are separate decisions. A hidden d
 
 Each panel remembers its size, position, display, stacking order and collapsed state. A new note uses the last frame. Frames that are missing or offscreen are moved to a visible display. Panels follow the user across Spaces and ordinary full-screen apps. Floating over protected system surfaces is not promised.
 
-The library window has a bookmark tree, a notes list and one editor, and each can be hidden. The editor can move to a floating window and back with its unsaved edits. There is one editing session per note, never two copies. The notes list shows pinned notes first, then recent ones. Archived notes leave it unless something is typed.
+The library window has a bookmark tree, a notes list and one editor, and each can be hidden. Dropping a note on a bookmark files it. The editor can move to a floating window and back with its unsaved edits. There is one editing session per note, never two copies. The notes list shows pinned notes first, then recent ones. Archived notes leave it unless something is typed.
 
 ## Parts
 
@@ -57,7 +57,7 @@ Swift and AppKit for the whole interface, in one menu bar process with no Dock i
 
 Notes and their data are in `~/Library/Application Support/FloatingNotes`: `notes.sqlite`, `PullAnswers.json` with remembered phrases, `ScreenshotIndex.json` with the text of the chosen screenshots folder, `Backups`, and a `lock` file that keeps a second copy of the app out. Backups cover the database, not the two JSON files. Settings such as the tint, shortcuts and last window frame are in the app's macOS preferences. Nothing is encrypted.
 
-- A note has an ID, draft or saved status, optional title, edit time, pinned and archived flags, deletion date, accent, optional bookmark, optional capture source and a list of lowercase tags. Bookmarks, with their color and parent, are stored together as one list in the `bookmarks` table.
+- A note has an ID, draft or saved status, optional title, edit time, pinned and archived flags, deletion date, accent, optional bookmark, optional capture source and a list of lowercase tags. Bookmarks, with their color and parent, are stored together as one list in the `bookmarks` table. Deleting a bookmark clears it from its notes in the same transaction and never deletes a note.
 - Text is stored as plain text, with bullets and checklist boxes as characters in it. Bold ranges, headings and stable checklist item IDs are beside it in a versioned `format` field, which plain notes do not have.
 - Images and ink sit at page coordinates from the top left of the text view and never make text wrap. Zaid chose free placement, so editing text does not move an image. Command-V puts an image just below the caret's line, and a drop puts it where it lands. Images stack in the order they were added, under all ink. A clipboard that also holds text pastes as text.
 - Image bytes have an immutable ID in the `images` table and are written before the note refers to them. Removing an image from a note leaves its bytes, so undo works. At launch, images that no note or earlier version mentions are deleted. A missing image shows a placeholder and keeps its reference.

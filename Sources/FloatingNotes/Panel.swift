@@ -498,8 +498,7 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
     private func pickAccent() {
         guard let owner else { return }
-        let menu = BookmarkMenus.choose(note.bookmarkID, in: owner.bookmarks, assign: assign, save: owner.saveBookmarks)
-        menu.popUp(positioning: nil, at: CGPoint(x: 0, y: -4), in: ribbon)
+        owner.bookmarkMenu(for: current, assign: assign).popUp(positioning: nil, at: CGPoint(x: 0, y: -4), in: ribbon)
     }
 
     @objc func chooseAccent(_ sender: NSMenuItem) {
@@ -942,6 +941,12 @@ extension Panel {
         ribbon.toolTip = item?.name ?? "Choose bookmark"
         ribbon.setAccessibilityLabel("Bookmark, " + (item?.name ?? "Unassigned"))
         hideSuggestion()
+    }
+
+    /// Its bookmark was deleted. The store has already cleared the saved copy, so only the open one is left.
+    func unfile() {
+        note.bookmarkID = nil
+        note.accent = .lime
     }
 
     func assign(_ item: Bookmark?) {
