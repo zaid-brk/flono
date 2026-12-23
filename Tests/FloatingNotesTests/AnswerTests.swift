@@ -83,6 +83,13 @@ final class AnswerTests: XCTestCase {
         XCTAssertEqual(try ask("launch date").first?.answer, "Dec 2")
     }
 
+    func testTheLineThatReplacesAValueIsTheAnswer() throws {
+        try add("Apartment", "Apartment rent: $1,450\nRent is now $1,525")
+        try add("Gym", "Gym locker combo: 12-30-8\nLocker combo changed to 28-5-19")
+        XCTAssertEqual(try ask("apartment rent").compactMap(\.answer), ["$1,525"])
+        XCTAssertEqual(try ask("gym locker combo").compactMap(\.answer), ["28-5-19"])
+    }
+
     func testNewInATitleIsNotAChange() throws {
         try add("New York trip", "hotel confirmation 4471902")
         try add("Boston", "hotel confirmation 8820417")
@@ -161,6 +168,51 @@ final class AnswerTests: XCTestCase {
         XCTAssertFalse(facts("door code", "front door code 4411 and back door code 7782").contains(where: \.isAnswer))
     }
 
+    func testALabelAboveSpeaksForItsOwnValue() {
+        for (query, text, value) in [
+            ("garage code", "Garage\nDoor code: 7730", "7730"), ("dentist phone", "Dentist\nPhone: 555-018-2207, ask for Bo", "555-018-2207"),
+            ("dentist phone", "Dentist:\nPhone: 555-018-2207", "555-018-2207"), ("dentist phone", "Dentist\n\nPhone: 555-018-2207", "555-018-2207"),
+            ("storage code", "Storage unit\nGate code: 4471", "4471"), ("sofa total", "Sofa\nTotal: $642.18\nArrives Friday", "$642.18"),
+            ("doc phone", "Doctor\nPhone: 555-018-2207", "555-018-2207"), ("gym pin", "Gym\nPin: 4471 for the side door", "4471"),
+            ("when dentist", "Dentist\nNext cleaning date: Feb 9", "Feb 9"), ("apartment rent", "Apartment\nRent: $1,850", "$1,850"),
+            // Generic words need not be there, but a reference must be one.
+            ("hotel reference", "Hotel\nRef: 5512", "5512"), ("hotel reference", "Hotel booking 5512", "5512"), ("hotel reference", "Booking reference\nHotel: 5512", "5512"),
+        ] { XCTAssertEqual(facts(query, text).filter(\.isAnswer).map(\.value), [value], "\(query): \(text)") }
+        // The same, with words that say where or which, a heading that ends in the word, and short forms.
+        for (query, text, value) in [
+            ("cabin code", "Cabin rental\nLockbox code: 5512", "5512"), ("gym pin", "Gym\nPin: 4471 for the front desk", "4471"), ("farm policy", "State Farm\nAuto policy: SF-1120", "SF-1120"),
+            ("bio exam", "Biology\nExam: March 14", "March 14"), ("ins policy", "Insurance\nPolicy: HL-5529", "HL-5529"), ("apartment rent", "Apartment\n\nRent: $1,850", "$1,850"),
+            ("hotel reference", "Booking references Rome\nHotel: 5512", "5512"), ("printer serial", "Printer\nSerial: MAR-07", "MAR-07"),
+            ("dentist appointment", "Dentist\nAppointment: Feb 9\nBalance: $88\nNow $44", "Feb 9"), ("dentist appointment", "Dentist\nAppointment: Feb 9\nUpdated Jan 6", "Feb 9"),
+            ("mom birthday", "Mom\nBirthday: June 4\nChanged number Jan 6", "June 4"), ("lease expires", "Lease\nExpires: July 31, 2027\nStarting Aug 1, 2026", "July 31, 2027"), ("lab phone", "Laboratory\nPhone: 555-018-7711", "555-018-7711"),
+        ] { XCTAssertEqual(facts(query, text).filter(\.isAnswer).map(\.value), [value], "\(query): \(text)") }
+        for (query, text) in [("doctor number", "Google doc\nNumber: 4471"), ("dentist appointment", "Dentist\nAppointment: Feb 9\nMoved to Feb 16"),
+                              ("dentist appointment", "Dentist\n- Appointment: Feb 9\n- Changed: Feb 16"),
+                              ("dentist appointment", "Dentist\nAppointment: Feb 9\nCorrection: Feb 16"), ("rent due", "Rent\nRent due Feb 9\nActually Feb 10\nDeposit due Jan 6")] {
+            XCTAssertEqual(facts(query, text).filter(\.isAnswer), [], text)
+        }
+        XCTAssertEqual(facts("hotel reference", "Reference letters\nHotel: 5512").filter(\.isAnswer), [])
+    }
+
+    func testACodeThatALaterLineReplacesIsNotCertain() {
+        let flight = "Confirmation: KX72QP\n"
+        func answers(_ title: String, _ text: String) -> [String] {
+            Reader().pull("flight confirmation", from: [(UUID(), Page(title: title, text: text, images: []))]).filter(\.isAnswer).map(\.value)
+        }
+        for (later, isKept) in [("New one: QQ81PL", false), ("New one: QQHWPL", false), ("Rebooked, now QQ81PL", false), ("Seat 12A\nChanged to QQ81PL", false),
+                                ("Updated Jan 6", true), ("New seat 12A", true), ("Updated: KX72QP", true), ("Hotel\nNew one: QQ81PL", true),
+                                ("Update:\nNew one: QQ81PL", false), ("Changed from KX72QP to QQ81PL", false), ("KX72QP is wrong, now QQ81PL", false),
+                                ("They changed it to QQ81PL, thanks Omar", false), ("Changed Jan 4: QQ81PL", false),
+                                // These say something else, or give the old one again.
+                                ("Updated 2026", true), ("Seat 12A\nNow 14C", true), ("Gate B12\nChanged to C4", true), ("Now $240", true), ("NEW TERMINAL", true),
+                                ("Updated, was QQ81PL", true), ("Wrong one: QQ81PL", true), ("Hotel code: HX2210\nNew one: QQ81PL", true)] {
+            XCTAssertEqual(answers("Flight", flight + later), isKept ? ["KX72QP"] : [], later)
+            XCTAssertEqual(answers("", "Flight\n" + flight + later), isKept ? ["KX72QP"] : [], later)
+        }
+        for date in ["14Jan", "24JAN2026", "4-JAN-2026", "Jan14"] { XCTAssertEqual(answers("Flight", "Confirmation: " + date), [], date) }
+        XCTAssertEqual(answers("Flight", "Confirmation: 14JAN88X"), ["14JAN88X"])
+    }
+
     func testALineWithoutAValueIsNoAnswer() throws {
         try add("", "toner is TN-760")
         try add("", "replaced the toner")
@@ -211,7 +263,13 @@ final class AnswerTests: XCTestCase {
     func testEndlessTextDoesNotHoldUpTheList() throws {
         let hex = String((0..<40_000).map { "0123456789abcdef".randomElement(using: &random) ?? Character(String($0)) })
         try add("Log", "key, 5 " + hex + "\nwork email a-" + String(repeating: "a-", count: 10_000) + "\n" + String(repeating: "1,", count: 10_000))
-        for query in ["gate", "work email", "work link", "work price", "work address", "when work", "work phone", "work code", "key"] {
+        // Every answer looks at the lines below it.
+        try add("Garage", ((0..<50).map { "Garage door code 77\($0)" } + (0..<2000).map { "Filter replaced Jan \($0 % 28 + 1), 2026, swept the floor" }).joined(separator: "\n"))
+        try add("Apartment", (0..<2000).map { "Jan \($0 % 28 + 1), 2026: rent $1,450 paid by check" }.joined(separator: "\n"))
+        for (title, line) in [("Dentist", "went fine"), ("Sertraline", "now 50mg")] {
+            try add(title, (0..<2000).map { "\(title) Jan \($0 % 28 + 1), \(1900 + $0 / 28) \(line)" }.joined(separator: "\n"))
+        }
+        for query in ["when dentist", "when sertraline", "apartment rent", "garage door code", "gate", "work email", "work link", "work price", "work address", "when work", "work phone", "work code", "key"] {
             let start = Date()
             _ = try ask(query)
             XCTAssertLessThan(Date().timeIntervalSince(start), 1, query)

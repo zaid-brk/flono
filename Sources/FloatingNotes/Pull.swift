@@ -126,7 +126,88 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
     }
     let whole = weights.reduce(0, +)
     let changes = Set(Asked.changes.compactMap(vocabulary.known)), moves = Set(Asked.moves.compactMap(vocabulary.known))
+    func known(_ words: Set<String>) -> Set<Int> { Set(words.compactMap(vocabulary.known)) }
+    let generic = known(Asked.generic.union(["numbers", "codes"])), references = known(referring), reference = known(["reference"]), plain = known(labels.union(places).union(Asked.shapes.keys))
+    let replacing = changes.union(moves).union(known(correcting)), linking = replacing.union(known(joining.union(cues).union(labels).union(["use", "from", "they", "with"])))
+    let replaced = known(["was", "from", "wrong", "replaced", "not"]), pointing = known(["now", "new", "to", "is", "instead"]), stamps = known(["updated", "update", "changed", "replaced", "reissued", "starting"])
+    func isAsked(_ word: Int) -> Bool { tables.contains { $0[word] > 0 } }
+    func isOther(_ word: Int) -> Bool { !isAsked(word) && !plain.contains(word) }
+    /// "Booking reference" and "reference numbers" are about references. "Reference letters" is about letters.
+    func namesReference(_ words: [Int]) -> Bool {
+        words.indices.contains { references.contains(words[$0]) && (!reference.contains(words[$0]) || $0 + 1 == words.count || generic.contains(words[$0 + 1])) }
+    }
+    /// Whether a short line may not say what the line under it is about.
+    func isDoubtful(_ number: Int, _ clause: Parts.Clause, _ value: NSRange, in lines: [Parts.Line]) -> Bool {
+        let label = lines[number - 1], line = lines[number]
+        // A balance after an empty line may be anyone's.
+        if asked.terms.contains(where: { ["balance", "total"].contains($0) }), label.end + 1 < line.start { return true }
+        // This total is one of a shopping list.
+        if asked.terms.contains("total"), number + 2 < lines.count, lines[(number + 1)...(number + 2)].allSatisfy({ $0.image == line.image && $0.isLabel }) { return true }
+        // "Larkspur launch / Pizza order: 88-20417" is about two things, "Garage / Door code: 7730" about one.
+        let before = clause.pieces.filter { $0.range.upperBound <= value.location }.flatMap(\.words)
+        // "State Farm" is about a farm, or at least named so. "Larkspur launch" is about a launch.
+        let name = label.words.last.map(isAsked) == true ? [] : label.words
+        if asked.shape == .code, (name + before).filter(isOther).count > 1 { return true }
+        // "Number: 4471 for the photo shop"
+        let after = clause.pieces.filter { $0.range.location >= value.upperBound }.flatMap(\.words)
+        return after.count > 2 && vocabulary.words[after[0]] == "for" && vocabulary.words[after[1]] == "the" && after[2...].filter(isOther).count > 1
+    }
+    /// The values that a line such as "New one: QQ81PL" gives without saying what they are.
+    func corrections(in line: Parts.Line) -> [String] {
+        guard line.words.contains(where: replacing.contains) else { return [] }
+        let dates = Shape.date.all(in: line.text).map(\.range)
+        // "Updated Jan 6" only says when the note was edited. "Changed: Feb 16" gives a new date.
+        let isStamp = line.words.allSatisfy { !pointing.contains($0) && (!replacing.contains($0) || stamps.contains($0)) }
+            && line.clauses.first?.text.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("changed:") != true
+        var values = [String](), isOld = false
+        for clause in line.clauses {
+            var before: Parts.Piece?
+            let sure = values
+            for piece in clause.pieces {
+                defer { before = piece }
+                let at = NSRange(location: clause.start + piece.range.location, length: piece.range.length)
+                let bare = piece.text.trimmingCharacters(in: trimmed)
+                if dates.contains(where: { NSIntersectionRange($0, at).length > 0 }) {
+                    if asked.shape == .date, !isOld, !isStamp { values.append(bare) }
+                } else if bare.contains(where: \.isNumber) || (bare.count >= 5 && bare.allSatisfy(\.isUppercase) && before.map { $0.text.hasSuffix(":") || $0.words.contains(where: pointing.contains) && !$0.words.contains(where: changes.contains) } == true) {
+                    // "Updated 2026" says when.
+                    let isYear = bare.range(of: #"^(?:19|20)\d{2}$"#, options: .regularExpression) != nil && !line.words.contains(where: pointing.contains)
+                    if asked.shape != .date, !isOld, !isYear { values.append(bare) }
+                } else {
+                    // "New seat 12A" is about something else. What comes after the value, as in ", thanks Omar", does not matter.
+                    guard piece.words.allSatisfy({ linking.contains($0) || isAsked($0) }) else { return sure }
+                    // "Updated, was 11-22-3" and "wrong one: 11-22-3" give the old one again.
+                    for word in piece.words { if replaced.contains(word) { isOld = true } else if pointing.contains(word) { isOld = false } }
+                }
+            }
+        }
+        return values
+    }
+    /// Whether one of the next lines replaces the value, and not one that stands closer to it.
+    func isReplacedBelow(_ value: String, _ number: Int, in lines: [Parts.Line], _ below: inout Below) -> Bool {
+        if below.new.isEmpty { below.new = lines.map(corrections) }
+        // Nobody corrects a value from far away, and a log can have thousands of lines.
+        guard let last = lines.indices[(number + 1)...].prefix(50).last(where: { !below.new[$0].isEmpty }) else { return false }
+        func isMoney(_ text: String) -> Bool { text.contains { "$\u{20AC}\u{A3}".contains($0) } }
+        func hasLetter(_ text: String) -> Bool { text.contains(where: \.isLetter) }
+        func isClock(_ text: String) -> Bool { text.contains(":") || text.lowercased().hasSuffix("m") }
+        let size = value.count, isSum = isMoney(value), isTime = isClock(value), hasColon = value.contains(":"), isMixed = hasLetter(value)
+        func isLike(_ other: String) -> Bool {
+            abs(other.count - size) <= (hasLetter(other) == isMixed ? 2 : 1) && isMoney(other) == isSum && other.contains(":") == hasColon
+        }
+        for row in (number + 1)...last {
+            let line = lines[row]
+            guard line.image == lines[number].image, !line.isLabel || line.words.contains(where: replacing.contains) else { return false }
+            if below.new[row].contains(where: { !value.contains($0) && (asked.shape == .date ? isTime || !isClock($0) : isLike($0)) }) { return true }
+            // The next change is then about this one.
+            let numbers = below.numbers[row] ?? line.clauses.flatMap(\.pieces).map(\.text).filter { $0.contains(where: \.isNumber) }.map { $0.trimmingCharacters(in: trimmed) }
+            below.numbers[row] = numbers
+            if numbers.contains(where: { isLike($0) && hasLetter($0) == isMixed && !value.contains($0) }) { return false }
+        }
+        return false
+    }
     var found = [(fact: Fact, score: Double, isNews: Bool)]()
+    var replacedScore = 0.0
     var promising = [(index: Int, anywhere: [Double], score: Double)]()
     for (index, note) in notes.enumerated() {
         let anywhere = tables.indices.map { meets($0, note.words) }
@@ -140,6 +221,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
         let heading = tables.indices.map { meets($0, note.heading) }, title = tables.indices.map { meets($0, note.title) }
         let covered = tables.indices.reduce(0) { $0 + (anywhere[$1] >= 0.6 ? weights[$1] : 0) } / whole
         let isNewNote = note.title.contains(where: moves.contains)
+        var below = Below()
         let inLines = note.lines.map { line in tables.indices.map { meets($0, line.words) } }
         for (number, line) in note.lines.enumerated() {
             // A settings screen has the label on the line above.
@@ -148,7 +230,7 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
             let inClauses = line.clauses.map { clause in tables.indices.map { meets($0, clause.words) } }
             for (part, clause) in line.clauses.enumerated() {
                 let inClause = inClauses[part]
-                var score = 0.0, isNear = true, isSaid = false
+                var score = 0.0, isNear = true, isSaid = false, isVouched = false
                 for i in asked.terms.indices {
                     let above = hasLabel ? inLines[number - 1][i] : 0
                     // In "car insurance policy" the last word says most about the answer.
@@ -157,6 +239,11 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
                     guard !Asked.generic.contains(asked.terms[i]) else { continue }
                     if max(inClause[i], above, inLines[number][i], title[i]) < 0.6 { isNear = false }
                     if max(inClause[i], above, inLines[number][i]) >= 0.6 { isSaid = true }
+                    if above >= 0.6, max(inClause[i], inLines[number][i], title[i]) < 0.6 {
+                        isVouched = true
+                        // A carpet is no car, but a doc is often a doctor.
+                        if asked.terms[i].count <= 3, above < 0.8, asked.terms[i] != "doc" { isNear = false }
+                    }
                 }
                 let said = clause.pieces.map { terms($0.words) }, (last, isTied) = anchor(clause, said, asked)
                 let value = answer(in: clause, of: line.text, asked, hasLabel: hasLabel && inLines[number - 1].contains { $0 > 0 }, said: said, last: last)
@@ -173,6 +260,9 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
                 let fits = asked.shape == nil || value.fits
                 // "Office door code" must not be answered with the extension of whoever fixes the door.
                 let hasCode = !asked.terms.contains("code") || (line.words + (hasLabel ? note.lines[number - 1].words : [])).contains { codes[$0] > 0 }
+                // "Hotel reference" must not be answered with just any number of the hotel.
+                let hasReference = asked.terms.allSatisfy { !["ref", "reference"].contains($0) } || line.words.contains(where: references.contains)
+                    || namesReference(note.title) || namesReference(note.heading) || (hasLabel && namesReference(note.lines[number - 1].words))
                 var place = NSRange(location: clause.start + value.range.location, length: value.range.length), isUnsure = value.isUnsure, isReplaced = false
                 if !value.isWhole {
                     switch replacement(of: place, in: line.text, asked) {
@@ -182,8 +272,10 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
                     }
                 }
                 let text = (line.text as NSString).substring(with: place)
-                let isAnswer = isNear && fits && hasCode && isOwn && !isOthers && place.length > 0 && !isUnsure && !isTied && (isSaid || asked.shape?.isDistinct == true)
+                var isAnswer = isNear && fits && hasCode && hasReference && isOwn && !isOthers && place.length > 0 && !isUnsure && !isTied && (isSaid || asked.shape?.isDistinct == true)
+                if isAnswer, isVouched && isDoubtful(number, clause, value.range, in: note.lines) { isAnswer = false }
                 score = score / whole + (fits ? 0.25 : 0) + (value.isNext ? 0.1 : 0) + (value.isExact ? 0.1 : 0) - (isOthers ? 0.15 : 0)
+                if isAnswer, isReplacedBelow(text, number, in: note.lines, &below) { (isAnswer, replacedScore) = (false, max(replacedScore, score)) }
                 found.append((Fact(value: text, line: line.text, range: place, start: line.start, note: index, image: line.image, isAnswer: isAnswer), score,
                               fits && isSaid && !value.isWhole && covered >= 0.5 && (isMoved || isReplaced || clause.words.contains(where: changes.contains))))
             }
@@ -211,9 +303,10 @@ private func rank(_ asked: Asked, _ notes: [Parts], _ vocabulary: inout Vocabula
             best.insert(news, at: 0)
         }
     }
-    // An answer that fits much worse than the best one is to something else.
+    // An answer that fits much worse than the best one is to something else, also when the best one was replaced.
+    // The line that replaces it may fit worse.
     if let top = best.first(where: \.fact.isAnswer)?.score {
-        for i in best.indices where best[i].score < top - 0.12 { best[i].fact.isAnswer = false }
+        for i in best.indices where best[i].score < (best[i].isNews ? top : max(top, replacedScore)) - 0.12 { best[i].fact.isAnswer = false }
     }
     let shown = best.prefix(limit).map(\.fact)
     return shown.filter(\.isAnswer) + shown.filter { !$0.isAnswer }
@@ -227,6 +320,7 @@ private struct Parts {
     struct Clause { let text: String, start: Int, words: [Int], pieces: [Piece] }
     struct Line {
         let text: String, start: Int, words: [Int], clauses: [Clause], image: Int?
+        var end: Int { start + text.utf16.count }
         /// One thing in a list says nothing about the next.
         var isLabel: Bool { words.count <= 2 && !text.contains(where: \.isNumber) && listMark.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) == nil }
     }
@@ -331,7 +425,7 @@ private struct Asked {
     /// These say only what the answer looks like, and need not be in the note.
     private static let only: Set = ["email", "mail", "phone", "telephone", "mobile", "cell", "address", "adress", "where", "when", "date", "day", "time",
                                     "url", "link", "website", "temperature", "temp", "who", "cost", "price", "ip"]
-    private static let shapes: [String: Shape] = {
+    static let shapes: [String: Shape] = {
         let groups: [(Shape, String)] = [
             (.email, "email mail"), (.phone, "phone telephone mobile cell"), (.address, "address adress where"),
             (.date, "when date day exam midterm birthday bday deadline due appt appointment expires expiry"), (.time, "time"), (.link, "url link website"),
@@ -401,8 +495,8 @@ private enum Shape: CaseIterable {
 /// Words that name the same thing in notes and questions.
 private let alike: [String: Set<Int>] = [
     "password pasword pw pass passcode passphrase", "wifi wlan network ssid wireless router", "code combo combination pin",
-    "confirmation conf booking booked reservation reference ref", "flight fly boarding airline", "plate registration", "license licence", "chip microchip",
-    "ein tax taxes", "id member membership", "doctor dr", "deadline due", "due expires expiry", "color colour paint",
+    "confirmation conf booking booked reservation reference ref", "flight fly boarding airline", "plate registration reg", "license licence", "chip microchip",
+    "ein tax taxes", "id member membership", "doctor dr", "vet veterinary veterinarian", "biology bio", "university uni", "insurance ins", "laboratory lab", "deadline due", "due expires expiry", "color colour paint",
     "price cost quote quoted fee charges charge total", "car vehicle auto", "end ends expires until", "apartment flat apt", "number no num",
     "birthday bday born", "appointment appt booked visit", "interest rate apy", "server box", "production prod", "mum mom mums moms mother",
     "dose dosage mg", "pressure psi", "temperature temp oven", "account acct", "launch release ship", "arrive arrives arrival delivery lands",
@@ -460,6 +554,16 @@ private struct Value {
 private let trimmed = CharacterSet(charactersIn: " :,;.()=")
 private let units: Set = ["psi", "cm", "mm", "m", "km", "kg", "g", "mg", "ml", "l", "c", "f", "am", "pm", "cups", "eggs", "weeks", "days", "hours",
                           "minutes", "lbs", "oz", "apy", "gb", "tb"]
+/// 14Jan, 24JAN2026, 4-JAN-2026 and Jan14. A serial number may look like this too.
+private let shortDate: String = {
+    let month = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    return "^(?:\\d{1,2}[-./]?\(month)(?:[-./]?(?:\\d{4}|\\d{2}))?|\(month)[-./]?(?:\\d{4}|\\d{1,2}(?:[-./]\\d{4})?)|(?:19|20)\\d{2}\(month)\\d{1,2})$"
+}()
+/// Parts of a place, which do not make it another one.
+private let places: Set = ["door", "gate", "front", "back", "side", "main", "entry", "office", "home", "work", "building", "unit", "key", "keypad", "lockbox", "spare", "bank", "model"]
+private let correcting: Set = ["rebooked", "reissued", "wrong", "correction", "corrected"]
+private let referring: Set = ["ref", "refs", "reference", "references", "booking", "bookings", "booked", "reservation", "reservations", "res", "confirmation",
+                              "confirmations", "conf", "claim"]
 private let secretWords: Set = ["password", "pasword", "pw", "pass", "passcode", "passphrase", "wifi", "wlan"]
 private let labels: Set = ["is", "was", "number", "no", "code", "id", "address", "until", "on", "at", "the", "combo", "combination", "to", "of", "acct", "conf",
                            "tracking", "serial", "policy", "booking", "confirmation", "reference", "ref", "pin", "for", "my", "has", "are"]
@@ -535,7 +639,9 @@ private func answer(in clause: Parts.Clause, of line: String, _ asked: Asked, ha
     func date(_ piece: Int) -> NSRange? { dates.first { NSIntersectionRange($0, pieces[piece].range).length > 0 } }
     func hasDigit(_ piece: Int) -> Bool { pieces[piece].text.contains(where: \.isNumber) }
     // A day in October is not a code.
-    func isCode(_ piece: Int) -> Bool { hasDigit(piece) && (asked.shape == nil || date(piece) == nil) }
+    func isCode(_ piece: Int) -> Bool {
+        hasDigit(piece) && (asked.shape == nil || date(piece) == nil && (referring.isDisjoint(with: asked.terms) || pieces[piece].text.trimmingCharacters(in: trimmed).range(of: shortDate, options: [.regularExpression, .caseInsensitive]) == nil))
+    }
     func isUnit(_ piece: Int) -> Bool { units.contains(pieces[piece].text.lowercased().trimmingCharacters(in: trimmed)) }
     /// Digits that belong together, with a unit after them and capitals such as KLM or RX before them. A date stays whole.
     func run(_ first: Int, after: Int = -1, whole: Bool = false) -> (range: NSRange, end: Int) {
@@ -568,6 +674,12 @@ private func answer(in clause: Parts.Clause, of line: String, _ asked: Asked, ha
     }
     // "50mg sertraline" has its value in front.
     return before.map { Value(range: run($0).range, fits: true, isUnsure: last - $0 > 2) } ?? nothing
+}
+
+/// What each line of one note says, read once: the values it gives in place of others, and all its numbers.
+private struct Below {
+    var new = [[String]]()
+    var numbers = [Int: [String]]()
 }
 
 private enum Replacement { case none, unclear, value(NSRange) }

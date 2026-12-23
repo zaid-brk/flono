@@ -29,4 +29,17 @@ final class PullTests: XCTestCase {
             XCTAssertEqual(madeUp, [])
         }
     }
+
+    func testAFirstLineSpeaksOnlyForWhatBelongsToIt() {
+        var silent = [String](), wrong = [String]()
+        for (number, item) in shortNotes.enumerated() {
+            let notes = item.notes.map { (id: UUID(), page: Page(title: $0.title, text: $0.text, images: $0.image.isEmpty ? [] : [$0.image])) }
+            let answers = Reader().pull(item.query, from: notes).filter(\.isAnswer).map(\.value), wants = item.want.components(separatedBy: "|")
+            if answers.isEmpty { if !item.want.isEmpty { silent.append("\(number) \(item.query)") } }
+            else if item.want.isEmpty || !answers.allSatisfy(wants.contains) { wrong.append("\(number) \(item.query): \(answers)") }
+        }
+        // "Hotel: / Confirmation: KX72QP" is kept on purpose. Many people end a heading with a colon, as in "Dentist: / Phone: ...".
+        XCTAssertEqual(wrong, ["52 hotel confirmation: [\"KX72QP\"]"])
+        XCTAssertEqual(silent, ["0 flight confirmation", "5 chem exam", "7 gym locker combo"])
+    }
 }

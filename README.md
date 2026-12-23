@@ -46,7 +46,7 @@ Press Option-Command-K in any app and ask for a fact, such as `flight confirmati
 
 Pull answers when the subject is in the note's title or on the same line as the value: `Flight confirmation: KX72QP`, or `Confirmation: KX72QP` in a note titled `Flight` or `Flight AA 1932`. If an untitled note has `Flight AA 1932` on one line and `Confirmation: KX72QP` on the next, Pull shows the line without an answer.
 
-The exact value shows above the note and line it comes from. Check that line, because Pull can still show an old value after a later line or note changes it ([#90](https://github.com/zaid-brk/flono/issues/90)). A line marked Closest is not an answer, and a line can also show without an answer and without that mark. Neither is ever copied. Pull uses word rules on the Mac and no AI model.
+The exact value shows above the note and line it comes from. Check that line. Pull gives no answer when a later line such as `New one: QQ81PL` replaces the value, but it can miss a change that is worded differently or is in another note. A line marked Closest is not an answer, and a line can also show without an answer and without that mark. Neither is ever copied. Pull uses word rules on the Mac and no AI model.
 
 ## Reminders
 
