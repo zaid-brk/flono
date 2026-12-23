@@ -35,7 +35,13 @@ final class PullToolsTests: XCTestCase {
         board.setString("concurrent", forType: .string)
         press(#selector(NSResponder.insertNewline))
         XCTAssertNil(list.targetField)
+        // Return promised to paste, so it leaves the clipboard alone. The next one says it copies, and does.
         XCTAssertEqual(board.string(forType: .string), "concurrent")
+        var closed = false
+        list.cancel = { closed = true }
+        press(#selector(NSResponder.insertNewline))
+        XCTAssertEqual(board.string(forType: .string), "second")
+        XCTAssertTrue(closed)
         XCTAssertFalse(PasteTarget { _ in true }.paste("submit\n"))
         XCTAssertFalse(PasteTarget.supports("com.apple.Terminal", role: "AXTextArea", subrole: nil))
         XCTAssertFalse(PasteTarget.supports("browser", role: "AXTextField", subrole: "AXSecureTextField"))

@@ -117,7 +117,7 @@ It is called an answer only when all words are near it and no other part of the 
 
 The rules still miss some changes, such as `Confirmation: KX72QP` and then `Bo says it is QQ81PL these days`, where the old code is given as the answer. Apple's on-device model was tried on blind tests. It made results worse and invented answers, so it is not used.
 
-Return copies only an answer, or pastes it into the field that had the focus when Direct Paste is on. When Pull closes over another app, no note may take the keyboard, because macOS would otherwise give it to an open one. If another app holds the shortcut, the menu says so and offers others. Zaid chose Option-Command-K because Command-K searches inside Flono.
+Return copies only an answer, or pastes it into the field that had the focus when Direct Paste is on. With no field to paste into, Return copies. If a paste fails, that Return leaves the clipboard alone and the hint changes to Copy. When Pull closes over another app, no note may take the keyboard, because macOS would otherwise give it to an open one. If another app holds the shortcut, the menu says so and offers others. Zaid chose Option-Command-K because Command-K searches inside Flono.
 
 ## Reminders
 
