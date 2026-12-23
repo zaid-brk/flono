@@ -37,6 +37,8 @@ struct Bookmark: Identifiable, Codable, Equatable {
         for root in children(of: nil, in: top) {
             add(bookmarks.filter { $0.id == root.id }, 0)
         }
+        // Only a damaged list has bookmarks inside each other in a loop. They still have to be reachable.
+        for item in bookmarks { add([item], 0) }
         return result
     }
 
@@ -61,7 +63,7 @@ struct Bookmark: Identifiable, Codable, Equatable {
         return true
     }
 
-    private static let common = Set("about after again also been before being both could does doing each from have here into just more most much note notes only other over same should some such than that them then there these they this those through very want were what when where which while will with would your".split(separator: " ").map(String.init))
+    private static let common = Set("about after again also been before being both could does doing each from have here into just more most much note notes only other over same should some such than that them then there these they this those through very want were what when where which while will with would your today tomorrow tonight yesterday morning afternoon evening night week weekend month year monday tuesday wednesday thursday friday saturday sunday time date need call email send start finish check bring meet meeting talk tell make take give look come good great back next last thing things stuff please remember remind".split(separator: " ").map(String.init))
 
     private static func words(_ text: String) -> [String] {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
@@ -77,23 +79,35 @@ struct Bookmark: Identifiable, Codable, Equatable {
     }
 
     /// Bookmarks that fit the note, best first. A word counts for less when it is found under several bookmarks.
-    /// The bookmark's whole name in the note counts as two words.
-    static func ranked(for note: Note, from notes: [Note], bookmarks: [Bookmark]) -> [(bookmark: Bookmark, score: Double)] {
+    /// The whole name in the note counts as one word, or two when the name has several.
+    ///
+    /// `sure` is stricter, for speaking up unasked. A bookmark with many notes holds many everyday words, so without
+    /// its name in the note a word counts only when several of its notes use it, or one note shares three words.
+    static func ranked(for note: Note, from notes: [Note], bookmarks: [Bookmark]) -> [(bookmark: Bookmark, score: Double, sure: Double)] {
         let all = Set(words(in: note)), query = terms(Array(all))
-        var pools = Dictionary(uniqueKeysWithValues: bookmarks.map { ($0.id, terms(words($0.name))) })
+        var found = Dictionary(bookmarks.map { ($0.id, [terms(words($0.name)).intersection(query)]) }, uniquingKeysWith: { a, _ in a })
         for example in notes where example.id != note.id && example.saved && example.deleted == nil {
-            guard let id = example.bookmarkID, pools[id] != nil else { continue }
-            pools[id]?.formUnion(terms(words(in: example)))
+            guard let id = example.bookmarkID, found[id] != nil else { continue }
+            found[id]?.append(terms(words(in: example)).intersection(query))
         }
+        let pools = found.mapValues { $0.reduce(Set()) { $0.union($1) } }
         var spread = [String: Double]()
-        for pool in pools.values { for word in pool.intersection(query) { spread[word, default: 0] += 1 } }
+        for pool in pools.values { for word in pool { spread[word, default: 0] += 1 } }
         return tree(bookmarks).map(\.bookmark).map { item in
-            let shared = (pools[item.id] ?? []).intersection(query)
-            let name = Set(words(item.name))
-            let named = !name.isEmpty && !name.isSubset(of: common) && name.isSubset(of: all)
-            // Words of the name are not counted twice.
-            let score = shared.subtracting(named ? name : []).reduce(named ? 2 : 0) { $0 + 1 / (spread[$1] ?? 1) }
-            return (item, score)
+            let name = Set(words(item.name)), examples = found[item.id] ?? []
+            // "To do" has no word that means something.
+            let whole = !name.isEmpty && name.isSubset(of: all), named = whole && !terms(Array(name)).isEmpty
+            func total(_ words: Set<String>) -> Double {
+                // Words of the name are not counted twice.
+                words.subtracting(whole ? name : []).reduce(!whole ? 0 : named && name.count > 1 ? 2 : 1) { $0 + 1 / (spread[$1] ?? 1) }
+            }
+            let shared = pools[item.id] ?? [], score = total(shared)
+            if named { return (item, score, score >= 2 ? score : 0) }
+            let firm = total(shared.filter { word in
+                let using = examples.filter { $0.contains(word) }
+                return using.count > 1 || using.contains { $0.count > 2 }
+            })
+            return (item, score, firm >= 3 ? firm : 0)
         }.enumerated().filter { $0.element.1 >= 1 }.sorted {
             $0.element.1 == $1.element.1 ? $0.offset < $1.offset : $0.element.1 > $1.element.1
         }.map(\.element)
@@ -103,8 +117,9 @@ struct Bookmark: Identifiable, Codable, Equatable {
     static func suggestion(for note: Note, from notes: [Note], bookmarks: [Bookmark]) -> Bookmark? {
         guard note.bookmarkID == nil else { return nil }
         let ranked = ranked(for: note, from: notes, bookmarks: bookmarks)
-        guard let best = ranked.first, best.score >= max(2, Double(terms(words(in: note)).count) / 4),
-              ranked.count == 1 || best.score >= ranked[1].score * 2 else { return nil }
+        guard let best = ranked.max(by: { $0.sure < $1.sure }), best.sure > 0,
+              best.sure >= Double(terms(words(in: note)).count) / 4,
+              ranked.allSatisfy({ $0.bookmark.id == best.bookmark.id || best.sure >= $0.score * 2 }) else { return nil }
         return best.bookmark
     }
 }

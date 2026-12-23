@@ -95,10 +95,11 @@ final class BookmarkTests: XCTestCase {
         // Half the name is a hint for the menu, not a suggestion.
         XCTAssertNil(Bookmark.suggestion(for: Note(text: "Japan economy"), from: [], bookmarks: all))
         XCTAssertEqual(Bookmark.ranked(for: Note(text: "Japan economy"), from: [], bookmarks: all).map(\.bookmark), [trip])
-        // One word from each of two notes.
-        let notes = [filed("Midterm covers recursion and pointers", school), filed("Professor moved office hours", school),
+        // No note shares three words, but several notes use each of these.
+        let notes = [filed("Midterm covers recursion and pointers", school), filed("Professor moved the midterm", school),
+                     filed("Recursion homework from the professor", school),
                      filed("Book the hotel in Kyoto", trip)]
-        XCTAssertEqual(Bookmark.suggestion(for: Note(text: "Ask professor about midterm"), from: notes, bookmarks: all), school)
+        XCTAssertEqual(Bookmark.suggestion(for: Note(text: "Ask professor about recursion on the midterm"), from: notes, bookmarks: all), school)
         // Words found under both say nothing.
         let shared = [filed("Meeting budget tomorrow", school), filed("Meeting budget tomorrow", trip)]
         XCTAssertNil(Bookmark.suggestion(for: Note(text: "Meeting budget tomorrow"), from: shared, bookmarks: all))
@@ -106,6 +107,31 @@ final class BookmarkTests: XCTestCase {
         let long = "professor midterm " + (0..<20).map { "filler\($0)" }.joined(separator: " ")
         XCTAssertNil(Bookmark.suggestion(for: Note(text: long), from: notes, bookmarks: all))
         XCTAssertTrue(Bookmark.ranked(for: Note(text: "groceries"), from: notes, bookmarks: all).isEmpty)
+    }
+
+    func testSuggestionStaysQuietForOrdinaryNotes() {
+        let other = Bookmark(name: "Zebra", accent: .mint)
+        for (name, text) in [("To do", "What to do about rent"), ("Me", "Remind me to buy milk"), ("How to", "Ask how to get there"),
+                             ("C++", "Buy vitamin C"), ("Work", "Does this work tomorrow"), ("Orange", "Buy orange juice")] {
+            XCTAssertNil(Bookmark.suggestion(for: Note(text: text), from: [], bookmarks: [Bookmark(name: name, accent: .sky), other]), name)
+        }
+        // A bookmark with many notes holds many everyday words.
+        let school = Bookmark(name: "School", accent: .sky), trip = Bookmark(name: "Japan trip", accent: .coral)
+        let notes = [
+            "Call the registrar tomorrow about the transcript",
+            "Email professor before Friday and send the draft",
+            "Need to finish homework this week, start with chapter three",
+            "Meeting with advisor Monday morning",
+            "Remember to print the form and pick up the books",
+            "Lunch with the study group, bring money for the room",
+            "Check the schedule, office hours changed to evening",
+            "Order the lab kit online and look for a cheaper calculator",
+        ].map { Note(text: $0, saved: true, bookmarkID: school.id) }
+        for text in ["Call mom tomorrow morning", "Pick up groceries, need money for lunch", "Order new shoes online this week",
+                     "Send the landlord an email before Friday", "Dentist Monday morning, check the time"] {
+            XCTAssertNil(Bookmark.suggestion(for: Note(text: text), from: notes, bookmarks: [school, trip]), text)
+        }
+        XCTAssertEqual(Bookmark.suggestion(for: Note(text: "School homework"), from: notes, bookmarks: [school, trip]), school)
     }
 
     @MainActor func testMenuOffersMatchesFirstAndEditsAnyBookmark() throws {
@@ -136,6 +162,12 @@ final class BookmarkTests: XCTestCase {
         let child = Bookmark(name: "Child", accent: .sky, parentID: lost.id)
         XCTAssertEqual(Bookmark.tree([child, lost]).map(\.bookmark), [lost, child])
         XCTAssertEqual(Bookmark.tree([child, lost]).map(\.depth), [0, 1])
+        var a = Bookmark(name: "A", accent: .sky)
+        let b = Bookmark(name: "B", accent: .sky, parentID: a.id), c = Bookmark(name: "C", accent: .sky)
+        a.parentID = b.id
+        XCTAssertEqual(Set(Bookmark.tree([a, b, c]).map(\.bookmark.name)), ["A", "B", "C"])
+        // A damaged list with one ID twice must not crash.
+        XCTAssertEqual(Bookmark.ranked(for: Note(text: "C"), from: [], bookmarks: [c, c]).count, 1)
     }
 
     @MainActor private func app(_ bookmarks: [Bookmark], _ notes: [Note]) throws -> App {
