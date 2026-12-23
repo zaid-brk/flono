@@ -12,7 +12,9 @@
 
 You need macOS 14 or later and a Mac with an Apple chip (M1 or later). To check, open the Apple menu and choose About This Mac.
 
-There is no public download yet. Zaid sends you a file named `Flono.zip`. It holds the app and a page named `How to open Flono.html` with these same steps.
+**[Download Flono.zip](https://github.com/zaid-brk/flono/releases/latest/download/Flono.zip)**
+
+This is an early test version. The zip holds the app and a page named `How to open Flono.html` with these same steps.
 
 1. Double-click `Flono.zip` to unzip it. If you already see a Flono folder, skip this step.
 2. Open the Flono folder it makes and drag the Flono app to your Applications folder.
