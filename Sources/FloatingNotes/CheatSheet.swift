@@ -22,7 +22,7 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
             ("\u{2318}Z, \u{21E7}\u{2318}Z", "Undo, redo"),
             ("\u{2318}A, \u{2318}C, \u{2318}X, \u{2318}V", "Select all, copy, cut, paste"),
             ("Return or Tab in the title", "Go to the text"),
-            ("\u{21E7}Tab, or \u{2191} at the very start", "Back to the title"),
+            ("\u{21E7}Tab (not nested), or \u{2191} at the start", "Back to the title"),
             ("Tab, then Return or Space", "Close, list, bookmark, expand"),
             ("Right-click", "Format, colors, tags and more"),
         ]),
