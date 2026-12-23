@@ -15,12 +15,18 @@ struct Format: Codable, Equatable {
     var isEmpty: Bool { bold.isEmpty && headings.isEmpty && items.isEmpty }
 }
 
-/// The character that starts a list line. A space follows it.
+/// The character that starts a list line. A space follows it. Tabs before it say how deep the item is.
 enum Mark: Character {
     case bullet = "\u{2022}", open = "\u{2610}", done = "\u{2611}"
 
     var prefix: String { "\(rawValue) " }
     var isBox: Bool { self != .bullet }
+
+    /// How many levels in a list line is. Nothing for other lines, whatever tabs they start with.
+    static func level(of line: String) -> Int? {
+        let tabs = line.prefix { $0 == "\t" }
+        return line[tabs.endIndex...].first.flatMap(Mark.init(rawValue:)).map { _ in tabs.count }
+    }
 }
 
 private extension NSAttributedString.Key {
@@ -31,6 +37,8 @@ private extension NSAttributedString.Key {
 /// indents are worked out from them after every change, so undo and paste cannot leave stray styles.
 final class Editor: NSTextView, NSTextStorageDelegate {
     private static let size: CGFloat = 15, indent: CGFloat = 22
+    /// How many levels an item can go in. More would leave little room for words in a small window.
+    private static let deepest = 5
     private let storage = NSTextStorage()
     private var history: UndoManager? { undoManager }
     /// Set while a change of our own runs, which already knows about list marks.
@@ -231,8 +239,9 @@ final class Editor: NSTextView, NSTextStorageDelegate {
             if storage.attribute(.heading, at: line.location, effectiveRange: nil) != nil {
                 found.headings.append(line.location)
             }
-            if let id = storage.attribute(.item, at: line.location, effectiveRange: nil) as? String {
-                found.items.append(.init(id: UUID(uuidString: id) ?? UUID(), at: line.location))
+            let at = sign(in: line) ?? line.location
+            if let id = storage.attribute(.item, at: at, effectiveRange: nil) as? String {
+                found.items.append(.init(id: UUID(uuidString: id) ?? UUID(), at: at))
             }
         }
         return found.isEmpty ? nil : found
@@ -255,11 +264,27 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         return found
     }
 
-    func mark(in line: NSRange) -> Mark? {
-        guard line.length > 1, text.character(at: line.location + 1) == 32,
-              let first = Unicode.Scalar(text.character(at: line.location)) else { return nil }
-        return Mark(rawValue: Character(first))
+    /// The mark of a list line and where it is, after the tabs.
+    private func found(in line: NSRange) -> (mark: Mark, at: Int)? {
+        var at = line.location
+        while at < line.upperBound, text.character(at: at) == 9 { at += 1 }
+        guard at + 1 < line.upperBound, text.character(at: at + 1) == 32,
+              let mark = Unicode.Scalar(text.character(at: at)).flatMap({ Mark(rawValue: Character($0)) }) else { return nil }
+        return (mark, at)
     }
+
+    func mark(in line: NSRange) -> Mark? { found(in: line)?.mark }
+
+    private func sign(in line: NSRange) -> Int? { found(in: line)?.at }
+
+    /// How many levels in a list line is. Nothing for other lines.
+    private func level(of line: NSRange) -> Int? { sign(in: line).map { $0 - line.location } }
+
+    /// Where the words of a line start, after its mark.
+    private func words(in line: NSRange) -> Int { sign(in: line).map { $0 + 2 } ?? line.location }
+
+    /// The first place in the text the cursor can be.
+    var top: Int { words(in: line(at: 0)) }
 
     private func isHeading(_ line: NSRange) -> Bool {
         if line.length == 0 { return typingAttributes[.heading] != nil }
@@ -268,10 +293,17 @@ final class Editor: NSTextView, NSTextStorageDelegate {
 
     // MARK: Looks
 
-    private static func paragraph(indent: CGFloat = 0, before: CGFloat = 0, after: CGFloat = 0) -> NSParagraphStyle {
+    /// A list line has a level. Its tabs are as wide as a mark, and wrapped lines start below its words.
+    private static func paragraph(level: Int? = nil, before: CGFloat = 0, after: CGFloat = 0) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3
-        style.headIndent = indent
+        if let level = level.map({ min($0, deepest) }) {
+            style.headIndent = CGFloat(level + 1) * indent
+            if level > 0 {
+                let inner = (1...level).map { NSTextTab(textAlignment: .left, location: CGFloat($0) * indent) }
+                style.tabStops = inner + style.tabStops.filter { $0.location > CGFloat(level) * indent }
+            }
+        }
         style.tailIndent = -after
         style.paragraphSpacingBefore = before
         return style
@@ -314,33 +346,33 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     }
 
     private func style(_ line: NSRange) {
-        let mark = mark(in: line), heading = mark == nil && isHeading(line)
+        let mark = mark(in: line), at = sign(in: line) ?? line.location, heading = mark == nil && isHeading(line)
         for key in [.strikethroughStyle, .kern, .heading] as [NSAttributedString.Key] {
             storage.removeAttribute(key, range: line)
         }
         storage.enumerateAttribute(.strong, in: line) { strong, range, _ in
             storage.addAttribute(.font, value: Self.font(heading: heading, strong: strong != nil), range: range)
         }
-        let start = storage.attribute(.item, at: line.location, effectiveRange: nil)
+        let start = storage.attribute(.item, at: at, effectiveRange: nil)
         storage.removeAttribute(.item, range: line)
         storage.addAttributes([.foregroundColor: NSColor.labelColor, .paragraphStyle: Self.paragraph(
-            indent: mark == nil ? 0 : Self.indent, before: heading ? 6 : 0,
+            level: level(of: line), before: heading ? 6 : 0,
             after: mark?.isBox == true && (start as? String).flatMap(UUID.init).map(reminded.contains) == true ? 18 : 0)], range: line)
         if heading { storage.addAttribute(.heading, value: true, range: line) }
         guard let mark else { return }
         // Small enough that the sign's own font cannot make the line taller. The real one is drawn over it.
         let font = NSFont.systemFont(ofSize: 11)
-        let sign = NSRange(location: line.location, length: 1), both = NSRange(location: line.location, length: 2)
+        let sign = NSRange(location: at, length: 1), both = NSRange(location: at, length: 2)
         let width = (mark.prefix as NSString).size(withAttributes: [.font: font]).width
         storage.addAttribute(.font, value: font, range: both)
-        storage.addAttribute(.kern, value: Self.indent - width, range: NSRange(location: line.location + 1, length: 1))
+        storage.addAttribute(.kern, value: Self.indent - width, range: NSRange(location: at + 1, length: 1))
         storage.addAttribute(.foregroundColor, value: NSColor.clear, range: sign)
         guard mark.isBox else { return }
         storage.addAttribute(.item, value: start ?? UUID().uuidString, range: sign)
-        guard mark == .done, line.length > 2 else { return }
+        guard mark == .done, line.upperBound > at + 2 else { return }
         storage.addAttributes([.foregroundColor: NSColor.secondaryLabelColor,
                                .strikethroughStyle: NSUnderlineStyle.single.rawValue],
-                              range: NSRange(location: line.location + 2, length: line.length - 2))
+                              range: NSRange(location: at + 2, length: line.upperBound - at - 2))
     }
 
     // MARK: Reminders
@@ -358,7 +390,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
 
     private func item(of line: NSRange) -> UUID? {
         guard line.length > 0 else { return nil }
-        return (storage.attribute(.item, at: line.location, effectiveRange: nil) as? String).flatMap(UUID.init)
+        return (storage.attribute(.item, at: sign(in: line) ?? line.location, effectiveRange: nil) as? String).flatMap(UUID.init)
     }
 
     /// The item on the line at this position, if it is unchecked or will be again.
@@ -382,8 +414,8 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     /// The words of an item.
     func words(of item: UUID) -> NSRange? {
         guard let at = format?.items.first(where: { $0.id == item })?.at else { return nil }
-        let line = line(at: at), words = text.substring(with: line).trimmingCharacters(in: .newlines)
-        return NSRange(location: at + 2, length: max(0, words.utf16.count - 2))
+        let line = line(at: at), end = line.location + text.substring(with: line).trimmingCharacters(in: .newlines).utf16.count
+        return NSRange(location: at + 2, length: max(0, end - at - 2))
     }
 
     private func drawBell(after line: NSRange) {
@@ -402,8 +434,8 @@ final class Editor: NSTextView, NSTextStorageDelegate {
 
     /// Where a line's bullet or box goes.
     private func place(of line: NSRange) -> CGRect? {
-        guard mark(in: line) != nil, let layoutManager else { return nil }
-        let glyph = layoutManager.glyphIndexForCharacter(at: line.location)
+        guard let at = sign(in: line), let layoutManager else { return nil }
+        let glyph = layoutManager.glyphIndexForCharacter(at: at)
         let row = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         let x = row.minX + layoutManager.location(forGlyphAt: glyph).x
         let height = row.height - 3
@@ -452,7 +484,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         let boxes = lines.filter { mark(in: $0)?.isBox == true }
         let mark = boxes.allSatisfy { mark(in: $0) == .done } ? Mark.open : .done
         let selection = selectedRange()
-        for line in boxes { replace(NSRange(location: line.location, length: 1), with: String(mark.rawValue)) }
+        for at in boxes.compactMap(sign) { replace(NSRange(location: at, length: 1), with: String(mark.rawValue)) }
         setSelectedRange(selection)
     }
 
@@ -513,10 +545,12 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         for line in lines(in: selectedRange()).reversed() {
             let old = self.mark(in: line)
             if old == mark || (old?.isBox == true && mark?.isBox == true) { continue }
-            let gone = old == nil ? 0 : 2, new = mark == nil ? 0 : 2
-            replace(NSRange(location: line.location, length: gone), with: mark?.prefix ?? "")
+            // Another mark keeps the level. Ordinary text has none.
+            let from = mark == nil ? line.location : sign(in: line) ?? line.location
+            let gone = old == nil ? 0 : words(in: line) - from, new = mark == nil ? 0 : 2
+            replace(NSRange(location: from, length: gone), with: mark?.prefix ?? "")
             func moved(_ place: Int) -> Int {
-                place < line.location ? place : max(place - gone, line.location) + new
+                place < from ? place : max(place - gone, from) + new
             }
             if start != end, start == line.location { end = moved(end) } else { (start, end) = (moved(start), moved(end)) }
         }
@@ -524,7 +558,51 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         if mark != nil { typeHeading(false) }
     }
 
+    /// Moves the selected items one level in or out, each with the items under it. An item goes at most one level
+    /// deeper than the item above it. Says whether anything moved.
+    @discardableResult
+    func shift(in inward: Bool) -> Bool {
+        guard isEditable else { return false }
+        let selected = selectedRange(), all = lines(in: NSRange(location: 0, length: storage.length))
+        let picked = lines(in: selected)
+        var moving = [NSRange](), i = all.firstIndex(of: picked[0]) ?? all.count
+        let end = i + picked.count
+        while i < end, i < all.count {
+            guard let level = level(of: all[i]) else { i += 1; continue }
+            let under = all[(i + 1)...].prefix { self.level(of: $0).map { $0 > level } == true }
+            let unit = [all[i]] + under
+            if inward {
+                // The item above may have just moved in too.
+                let above = i == 0 ? nil : self.level(of: all[i - 1]).map { $0 + (moving.last == all[i - 1] ? 1 : 0) }
+                if let above, above >= level, unit.compactMap(self.level).max()! < Self.deepest { moving += unit }
+                i += unit.count
+            } else if level > 0 {
+                moving += unit
+                i += unit.count
+            } else { i += 1 }
+        }
+        var start = selected.location, stop = selected.upperBound
+        // Last line first, so the earlier positions stay right.
+        for line in moving.reversed() {
+            replace(NSRange(location: line.location, length: inward ? 0 : 1), with: inward ? "\t" : "")
+            if start > line.location { start += inward ? 1 : -1 }
+            if stop > line.location { stop += inward ? 1 : -1 }
+        }
+        if !moving.isEmpty { setSelectedRange(NSRange(location: start, length: stop - start)) }
+        return !moving.isEmpty
+    }
+
     // MARK: Typing
+
+    /// In a list, Tab only ever moves items.
+    override func insertTab(_ sender: Any?) {
+        guard lines(in: selectedRange()).contains(where: { mark(in: $0) != nil }) else { return super.insertTab(sender) }
+        shift(in: true)
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if !shift(in: false) { super.insertBacktab(sender) }
+    }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         super.insertText(string, replacementRange: replacementRange)
@@ -534,7 +612,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     /// Turns "# ", "- " and "[] " at the start of a line into the real thing.
     private func convertTyped() {
         let caret = selectedRange().location, line = line(at: caret)
-        let typed = NSRange(location: line.location, length: caret - line.location)
+        let from = sign(in: line) ?? line.location, typed = NSRange(location: from, length: caret - from)
         guard typed.length > 0, typed.length < 7 else { return }
         let mark: Mark?
         switch text.substring(with: typed).lowercased() {
@@ -560,20 +638,22 @@ final class Editor: NSTextView, NSTextStorageDelegate {
 
     override func insertNewline(_ sender: Any?) {
         let range = selectedRange(), line = line(at: range.location)
-        if let mark = mark(in: line), range.location >= line.location + 2 {
-            let words = text.substring(with: line).dropFirst(2)
-            // Return on an empty item ends the list.
-            if range.length == 0, words.allSatisfy(\.isNewline) { return setMark(nil) }
+        let first = words(in: line)
+        if let mark = mark(in: line), range.location >= first {
+            let words = text.substring(with: NSRange(location: first, length: line.upperBound - first))
+            // Return on an empty item goes out one level, and at the first level it ends the list.
+            if range.length == 0, words.allSatisfy(\.isNewline) { return leave() }
             typingAttributes[.item] = nil
+            let tabs = String(repeating: "\t", count: level(of: line) ?? 0), prefix = tabs + (mark.isBox ? Mark.open : mark).prefix
             // At the start of the words, the new empty item goes above, so this item keeps its identity.
-            if range == NSRange(location: line.location + 2, length: 0) {
-                super.insertText((mark.isBox ? Mark.open : mark).prefix + "\n",
+            if range == NSRange(location: first, length: 0) {
+                super.insertText(prefix + "\n",
                                  replacementRange: NSRange(location: line.location, length: 0))
                 // It took on the attributes of the box it was put in front of, identity included.
-                storage.removeAttribute(.item, range: NSRange(location: line.location, length: 1))
+                storage.removeAttribute(.item, range: NSRange(location: line.location, length: prefix.utf16.count))
                 return restyle()
             }
-            return super.insertText("\n" + (mark.isBox ? Mark.open : mark).prefix, replacementRange: range)
+            return super.insertText("\n" + prefix, replacementRange: range)
         }
         let heading = isHeading(line)
         super.insertNewline(sender)
@@ -584,10 +664,16 @@ final class Editor: NSTextView, NSTextStorageDelegate {
         typeHeading(false)
     }
 
-    /// At the start of a list item or heading, the first press turns it into ordinary text.
+    /// Moves an item out one level, or makes it ordinary text when it is not in any.
+    private func leave() {
+        if !shift(in: false) { setMark(nil) }
+    }
+
+    /// At the start of a nested item, each press moves it out one level. At the start of any other item or a
+    /// heading, the first press turns it into ordinary text.
     override func deleteBackward(_ sender: Any?) {
         let range = selectedRange(), line = line(at: range.location)
-        if range.length == 0, range.location == line.location + 2, mark(in: line) != nil { return setMark(nil) }
+        if range.length == 0, mark(in: line) != nil, range.location == words(in: line) { return leave() }
         if range == NSRange(location: line.location, length: 0), isHeading(line) {
             set(.heading, false, in: line)
             return typeHeading(false)
@@ -602,12 +688,12 @@ final class Editor: NSTextView, NSTextStorageDelegate {
             return super.shouldChangeText(in: range, replacementString: string)
         }
         let first = line(at: range.location)
-        let start = mark(in: first) != nil && range.location == first.location + 1 ? first.location : range.location
+        let start = range.location < words(in: first) ? first.location : range.location
         var end = range.upperBound
-        let last = line(at: end), inside = end - last.location
+        let last = line(at: end), inside = end - last.location, words = words(in: last)
         let clean = inside == 0 && (string.last?.isNewline == true || (string.isEmpty && first.location == start))
-        if range.length > 0 || start != range.location, inside < 2, !clean, mark(in: last) != nil {
-            end = last.location + 2
+        if range.length > 0 || start != range.location, end < words, !clean {
+            end = words
         }
         guard start != range.location || end != range.upperBound else {
             return super.shouldChangeText(in: range, replacementString: string)
@@ -618,7 +704,7 @@ final class Editor: NSTextView, NSTextStorageDelegate {
     }
 
     /// The cursor cannot sit in front of a bullet or box. Moving left from the first letter goes to the line above.
-    /// A selection never starts between a mark and its space, which an input method could otherwise split.
+    /// A selection never starts inside a mark or the tabs before it, which an input method could otherwise split.
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
         guard !exact, ranges.count == 1, let range = ranges.first?.rangeValue, range.upperBound <= storage.length else {
             return super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
@@ -627,14 +713,14 @@ final class Editor: NSTextView, NSTextStorageDelegate {
             let line = line(at: range.location), old = selectedRange()
             var start = range.location
             // Growing to the left takes the whole mark. Shrinking to the right leaves all of it.
-            if mark(in: line) != nil, start == line.location + 1 {
-                start = old.location == line.location && old.upperBound == range.upperBound ? line.location + 2 : line.location
+            if start > line.location, start < words(in: line) {
+                start = old.location == line.location && old.upperBound == range.upperBound ? words(in: line) : line.location
             }
             let fixed = NSRange(location: start, length: range.upperBound - start)
             return super.setSelectedRanges([NSValue(range: fixed)], affinity: affinity, stillSelecting: stillSelecting)
         }
-        let line = line(at: range.location), first = line.location + 2
-        guard range.location < first, mark(in: line) != nil else {
+        let line = line(at: range.location), first = words(in: line)
+        guard range.location < first else {
             return super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         }
         let back = selectedRange() == NSRange(location: first, length: 0) && range.location == first - 1

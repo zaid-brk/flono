@@ -680,9 +680,10 @@ final class Panel: FloatingPanel, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        // On a nested item, Shift-Tab moves it out instead.
+        if selector == #selector(insertBacktab), editor.shift(in: false) { return true }
         // A first line that is a list item starts after its mark.
-        let first = editor.mark(in: (editor.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0)))
-        let atStart = editor.selectedRange() == NSRange(location: first == nil ? 0 : 2, length: 0)
+        let atStart = editor.selectedRange() == NSRange(location: editor.top, length: 0)
         guard selector == #selector(insertBacktab) || (selector == #selector(moveUp) && atStart) else { return false }
         editor.window?.makeFirstResponder(titleField)
         return true

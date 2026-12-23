@@ -35,15 +35,18 @@ struct AnswerLink: Codable, Equatable {
             guard index != nil, let words = store.words(inImage: image) else { return nil }
             text = words
         } else { text = note.text }
+        // Moving a list item in or out does not change what it says.
+        let prefix = String(prefix.dropFirst(Mark.level(of: prefix) ?? 0))
         var offset = 0, answer: Fact?
         for line in text.components(separatedBy: .newlines) {
             defer { offset += line.utf16.count + 1 }
-            guard !line.trimmingCharacters(in: .whitespaces).isEmpty, line.hasPrefix(prefix), line.hasSuffix(suffix),
-                  line.count > prefix.count + suffix.count else { continue }
+            let level = Mark.level(of: line) ?? 0, words = line.dropFirst(level)
+            guard !line.trimmingCharacters(in: .whitespaces).isEmpty, words.hasPrefix(prefix), words.hasSuffix(suffix),
+                  words.count > prefix.count + suffix.count else { continue }
             guard answer == nil else { return nil }
-            let value = String(line.dropFirst(prefix.count).dropLast(suffix.count))
+            let value = String(words.dropFirst(prefix.count).dropLast(suffix.count))
             guard !value.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-            answer = Fact(value: value, line: line, range: NSRange(location: prefix.utf16.count, length: value.utf16.count),
+            answer = Fact(value: value, line: line, range: NSRange(location: level + prefix.utf16.count, length: value.utf16.count),
                           start: offset, note: 0, image: index, isAnswer: true)
         }
         guard let answer else { return nil }

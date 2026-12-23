@@ -9,8 +9,9 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
             ("- or * and a space", "Bulleted list"),
             ("[] or [ ] and a space", "Checklist"),
             ("[x] and a space", "Checked item"),
-            ("Return on an empty item", "End the list"),
-            ("Backspace at the start", "Back to ordinary text"),
+            ("Tab, \u{21E7}Tab in a list", "Move an item in or out"),
+            ("Return on an empty item", "Move out, or end the list"),
+            ("Backspace at the start", "Move out, or ordinary text"),
             ("\u{2318}Z right after", "Keep what you typed"),
         ]),
         ("Text", [

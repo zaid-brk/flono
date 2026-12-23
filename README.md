@@ -132,6 +132,7 @@ Your notes are in `~/Library/Application Support/FloatingNotes`. To get there, c
 <summary><b>Writing, images and drawing</b></summary>
 
 - Start a line with `# ` for a heading, `- ` for a bulleted list or `[] ` for a checklist. Press Command-B for bold. Command-Z right after brings back what you typed. The same choices are in the right-click menu on the text.
+- In a list, press Tab to move an item under the one above it and Shift-Tab to move it back out. Items under it move along, and with several lines selected they all move. Return on an empty nested item, or Backspace at its start, also moves it out one level.
 - Click a box, or press Command-Return, to check an item.
 - Paste an image with Command-V, or drag one in. Drag it anywhere on the note, and drag its lower right corner to resize it. Click it, then press Command-C to copy it or Delete to remove it.
 - Press Shift-Command-D, or choose Draw in the right-click menu, to draw. The bar at the bottom has the pen color, three widths and an eraser. Escape or Done stops.
