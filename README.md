@@ -12,7 +12,11 @@ swift test
 open ".build/Flono.app"
 ```
 
-Double Control is experimental and may need Accessibility permission. The Shortcut submenu also offers Option + Command + N, Control + Shift + N and Menu only. Choose Open at Login in the menu bar to start Flono when you log in.
+`./build-app.sh --share` makes `.build/share/Flono.zip` for other people: the app without a personal signature, and a page that shows how to open it. It needs an Apple chip.
+
+On the first launch without notes, a small panel shows the shortcuts and opens the settings for Accessibility and Screen Recording. While Double Control lacks Accessibility, the menu bar has an entry that opens the panel again.
+
+Double Control is experimental and needs Accessibility permission to work in other apps. The Shortcut submenu also offers Option + Command + N, Control + Shift + N and Menu only. Choose Open at Login in the menu bar to start Flono when you log in.
 
 Press Command-/ in a note for a cheat sheet of every shortcut. Command-F searches it.
 
