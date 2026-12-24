@@ -15,6 +15,21 @@ extension App {
                 guard let self else { return NSMenu() }
                 return BookmarkMenus.manage(id, in: self.bookmarks, save: self.saveBookmarks)
             }
+            window.onNewBookmark = { [weak self] in
+                guard let self else { return }
+                BookmarkMenus.create(in: self.bookmarks, parent: nil, save: self.saveBookmarks)
+            }
+            window.onRenameBookmark = { [weak self] id in
+                guard let self else { return }
+                BookmarkMenus.rename(id, in: self.bookmarks, save: self.saveBookmarks)
+            }
+            window.onNoteMenu = { [weak self] note in
+                self?.bookmarkMenu(for: note) { self?.fileNote(note.id, under: $0) }
+            }
+            window.onFile = { [weak self] note, bookmark in
+                guard let self, let item = self.bookmarks.first(where: { $0.id == bookmark }) else { return }
+                self.fileNote(note, under: item)
+            }
             window.editorShortcut = { [weak self] event in self?.embedded?.libraryKey(event) == true }
             window.find = { [weak self] query, notes in self?.searchLibrary(query, in: notes) ?? [] }
             refreshLibrary()
@@ -32,10 +47,36 @@ extension App {
         do {
             if bookmarksUnread { throw Store.bookmarksUnread }
             try store.saveBookmarks(items)
+            let removed = Set(bookmarks.map(\.id)).subtracting(items.map(\.id))
             bookmarks = items
+            for panel in panels where panel.note.bookmarkID.map(removed.contains) == true { panel.unfile() }
             panels.forEach { $0.syncBookmark() }
             refreshLibrary()
         } catch { show(error) }
+    }
+
+    /// The ribbon menu. An unfiled note gets its best matches on top.
+    func bookmarkMenu(for note: Note, assign: @escaping (Bookmark?) -> Void) -> NSMenu {
+        let likely = note.bookmarkID != nil ? [] :
+            Bookmark.ranked(for: note, from: (try? store.load()) ?? [], bookmarks: bookmarks).prefix(3).map(\.bookmark)
+        return BookmarkMenus.choose(note.bookmarkID, in: bookmarks, likely: likely, assign: assign, save: saveBookmarks)
+    }
+
+    func fileNote(_ id: UUID, under item: Bookmark?) {
+        if let panel = panels.first(where: { $0.note.id == id }) {
+            // An open note may have typing that is not written yet.
+            panel.assign(item)
+        } else {
+            if let item, !bookmarks.contains(item) { return }
+            do {
+                guard var note = try store.savedNote(id) else { return }
+                note.bookmarkID = item?.id
+                note.accent = item?.accent ?? .lime
+                note.dismissedBookmark = item == nil
+                try store.flush(note)
+            } catch { return show(error) }
+        }
+        refreshLibrary()
     }
 
     func scheduleLibraryRefresh() {

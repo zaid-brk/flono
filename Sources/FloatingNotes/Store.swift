@@ -791,13 +791,22 @@ extension Store {
 
     func saveBookmarks(_ values: [Bookmark]) throws {
         try queue.sync {
-            do { _ = try savedBookmarks() } catch is DecodingError { throw Self.bookmarksUnread }
+            let old: [Bookmark]
+            do { old = try savedBookmarks() ?? Accent.allCases.compactMap(Bookmark.legacy) }
+            catch is DecodingError { throw Self.bookmarksUnread }
+            let removed = Set(old.map(\.id)).subtracting(values.map(\.id))
             try saving {
                 try transaction {
                     try execute("INSERT OR REPLACE INTO bookmarks VALUES (?, ?)", text: "library", data: JSONEncoder().encode(values))
                     for var note in try notes() {
-                        guard let item = values.first(where: { $0.id == note.bookmarkID }), item.accent != note.accent else { continue }
-                        note.accent = item.accent
+                        if let id = note.bookmarkID, removed.contains(id) {
+                            // Its bookmark is being deleted. The note stays.
+                            note.bookmarkID = nil
+                            note.accent = .lime
+                        } else {
+                            guard let item = values.first(where: { $0.id == note.bookmarkID }), item.accent != note.accent else { continue }
+                            note.accent = item.accent
+                        }
                         try write(note)
                     }
                 }
