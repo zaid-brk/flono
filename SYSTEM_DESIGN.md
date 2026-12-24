@@ -2,7 +2,7 @@
 
 What Flono does today and the rules behind it. Open work is in [GitHub issues](https://github.com/zaid-brk/flono/issues). Working rules are in [CLAUDE.md](CLAUDE.md).
 
-The daily test is whether Zaid can capture a thought while coding, get back to the same cursor, and find a half-remembered line two months later. Accounts, sync, subscriptions and external services stay out. Revisit distribution after regular use.
+The daily test is whether I can capture a thought while coding, get back to the same cursor, and find a half-remembered line two months later. Accounts, sync, subscriptions and external services stay out. Revisit distribution after regular use.
 
 ## Look
 
@@ -59,7 +59,7 @@ Notes and their data are in `~/Library/Application Support/FloatingNotes`: `note
 
 - A note has an ID, draft or saved status, optional title, edit time, pinned and archived flags, deletion date, accent, optional bookmark, optional capture source and a list of lowercase tags. Bookmarks, with their color and parent, are stored together as one list in the `bookmarks` table. Deleting a bookmark clears it from its notes in the same transaction and never deletes a note.
 - Text is stored as plain text, with bullets and checklist boxes as characters in it. The level of a nested item is the number of tabs before its mark, so search, undo and copying need nothing extra. Tab moves an item at most one level deeper than the item on the line above it, and five in all. Bold ranges, headings and stable checklist item IDs are beside it in a versioned `format` field, which plain notes do not have.
-- Images and ink sit at page coordinates from the top left of the text view and never make text wrap. Zaid chose free placement, so editing text does not move an image. Command-V puts an image just below the caret's line, and a drop puts it where it lands. Images stack in the order they were added, under all ink. A clipboard that also holds text pastes as text.
+- Images and ink sit at page coordinates from the top left of the text view and never make text wrap. I chose free placement, so editing text does not move an image. Command-V puts an image just below the caret's line, and a drop puts it where it lands. Images stack in the order they were added, under all ink. A clipboard that also holds text pastes as text.
 - Image bytes have an immutable ID in the `images` table and are written before the note refers to them. Removing an image from a note leaves its bytes, so undo works. At launch, images that no note or earlier version mentions are deleted. A missing image shows a placeholder and keeps its reference.
 - Recordings from an earlier build stay in the `audio` table until their note is erased, and backups include them. This version cannot play them.
 
@@ -117,7 +117,7 @@ It is called an answer only when all words are near it and no other part of the 
 
 The rules still miss some changes, such as `Confirmation: KX72QP` and then `Bo says it is QQ81PL these days`, where the old code is given as the answer. Apple's on-device model was tried on blind tests. It made results worse and invented answers, so it is not used.
 
-Return copies only an answer, or pastes it into the field that had the focus when Direct Paste is on. With no field to paste into, Return copies. If a paste fails, that Return leaves the clipboard alone and the hint changes to Copy. When Pull closes over another app, no note may take the keyboard, because macOS would otherwise give it to an open one. If another app holds the shortcut, the menu says so and offers others. Zaid chose Option-Command-K because Command-K searches inside Flono.
+Return copies only an answer, or pastes it into the field that had the focus when Direct Paste is on. With no field to paste into, Return copies. If a paste fails, that Return leaves the clipboard alone and the hint changes to Copy. When Pull closes over another app, no note may take the keyboard, because macOS would otherwise give it to an open one. If another app holds the shortcut, the menu says so and offers others. I chose Option-Command-K because Command-K searches inside Flono.
 
 ## Reminders
 
