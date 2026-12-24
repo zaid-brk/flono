@@ -282,6 +282,28 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(list.table.selectedRow, 2)
         list.table.hovered?(40)
         XCTAssertEqual(list.table.selectedRow, 2)
+        // Shift-Tab gets back to the search field, also after the list was opened before.
+        for _ in 0..<2 {
+            show(.saved)
+            XCTAssertTrue(list.makeFirstResponder(list.chips[1]))
+            list.selectPreviousKeyView(nil)
+            XCTAssertTrue(list.firstResponder === list.chips[0])
+            list.selectPreviousKeyView(nil)
+            XCTAssertNotNil(list.filter.currentEditor())
+        }
+        // Answers that come late still show after the pointer moved the highlight, but not after a key did.
+        var searches = 0
+        list.search = { searches += 1; return (matching($1, $0).map { Row(note: $0) }, []) }
+        list.filter.stringValue = "o"
+        list.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        XCTAssertGreaterThan(list.shown.count, 1)
+        list.table.hovered?(1)
+        list.searchAgain()
+        XCTAssertEqual(searches, 2)
+        _ = list.control(list.filter, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:)))
+        list.searchAgain()
+        XCTAssertEqual(searches, 2)
+        list.search = nil
         // Buttons act on the selected row here, so the pointer must not change it on the way.
         show(.deleted)
         XCTAssertTrue(list.chips.isEmpty)

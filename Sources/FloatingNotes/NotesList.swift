@@ -252,6 +252,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         makeFirstResponder(filter)
         // Hints that there is more below.
         scroll.flashScrollers()
+        chipScroll.flashScrollers()
     }
 
     // MARK: Filtering and moving
@@ -263,6 +264,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
 
     /// One for each bookmark with notes in this list, its own or in bookmarks inside it, in the order of the library.
     private func layChips() {
+        // Shift-Tab finds its way back through this.
+        defer { filter.nextKeyView = chips.first ?? restoreButton }
         chips.forEach { $0.removeFromSuperview() }
         chips = []
         guard filters, let board = chipScroll.documentView else { return }
@@ -304,11 +307,15 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     private func point(at row: Int) {
         guard filters, row != table.selectedRow, rows.indices.contains(row) else { return }
         table.selectRowIndexes([row], byExtendingSelection: false)
+        pointed = true
     }
 
-    /// Answers can come a moment after the list opens. The selection stays at the top only if it was there.
+    /// The pointer moved the highlight, not a key.
+    private var pointed = false
+
+    /// Answers can come a moment after the list opens. A row chosen with the arrow keys stays.
     func searchAgain() {
-        if isVisible, !filter.stringValue.isEmpty, table.selectedRow <= 0 { refresh() }
+        if isVisible, !filter.stringValue.isEmpty, table.selectedRow <= 0 || pointed { refresh() }
     }
 
     @objc private func folderPressed(_ sender: NSButton) {
@@ -388,6 +395,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
 
     private func select(_ row: Int) {
         guard shown.indices.contains(row) else { return }
+        pointed = false
         table.selectRowIndexes([row], byExtendingSelection: false)
         table.scrollRowToVisible(row)
         updateTeaching(rows[row])
