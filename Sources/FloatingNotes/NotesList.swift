@@ -334,7 +334,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         case #selector(insertNewline):
             // Only an answer can be copied, never a line that is only close.
             if kind != .pull { pick(table.selectedRow) }
-            else if directPaste {
+            else if directPaste, targetField != nil {
                 guard validSelection(), let answer = rows[table.selectedRow].answer else { NSSound.beep(); return true }
                 if targetField?.paste(answer) == true { cancel?() }
                 else {
@@ -342,8 +342,10 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
                     targetField = nil
                     table.reloadData()
                     select(max(0, selected))
-                    announce("Field unavailable. Press Command C to copy.")
+                    announce("Field unavailable. Press Return again to copy.")
                 }
+            } else if directPaste, let key = NSApp.currentEvent, key.type == .keyDown, key.isARepeat {
+                // Return is still held from a paste that failed. Copying takes a new press.
             } else if !copyAnswer() { NSSound.beep() }
         case #selector(cancelOperation): cancel?()
         case #selector(insertTab):
@@ -382,7 +384,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     /// Copies the answer in the selected row and goes back, ready to paste.
     private var returnAction: String {
         guard directPaste else { return "↩ Copy" }
-        return targetField != nil ? "↩ Paste" : "No target · ⌘C Copy"
+        return targetField != nil ? "↩ Paste" : "No field · ↩ Copy"
     }
 
     private func validSelection() -> Bool {

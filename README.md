@@ -186,7 +186,7 @@ A line marked Closest is not an answer. A line can also show without an answer a
 Turn on Direct Paste in Pull in the menu bar. Return then inserts the selected answer where you were typing. It needs Accessibility.
 
 - It does not paste into common terminals, or into VS Code, Cursor, Zed and JetBrains editors. Other code editors are not blocked.
-- If the original field is unavailable, press Command-C to copy the answer instead. Escape cancels.
+- Some apps do not let Flono see their text fields. Pull then shows `No field · ↩ Copy`, and Return copies the answer so you can paste it with Command-V. Escape cancels.
 - In Chrome, Brave, Edge and Arc it works only in fields on a web page. It puts the answer on the clipboard for a moment, then restores what was there unless you copied something else. Brave, Edge and Arc are handled like Chrome but have not been tested.
 
 </details>

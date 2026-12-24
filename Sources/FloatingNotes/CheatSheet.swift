@@ -60,7 +60,7 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
         ]),
         ("Pull", [
             ("pull", "Ask your notes from any app"),
-            ("Return", "Copy or use Direct Paste"),
+            ("Return", "Copy, or paste with Direct Paste"),
             ("⌘C", "Copy the selected answer"),
             ("Right-click", "Remember an answer or edit its phrase"),
             ("No match", "Add an answer"),
