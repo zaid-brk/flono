@@ -282,6 +282,18 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(list.table.selectedRow, 2)
         list.table.hovered?(40)
         XCTAssertEqual(list.table.selectedRow, 2)
+        // Scrolling moves the notes under a pointer that stays still.
+        let many = (0..<30).map { Note(text: "Note \($0)", saved: true) }
+        list.show(many, .saved, at: CGRect(origin: CGPoint(x: -9000, y: -9000), size: NotesList.fullSize(.saved)))
+        let scroll = try XCTUnwrap(list.table.enclosingScrollView)
+        let still = scroll.convert(CGPoint(x: 60, y: scroll.bounds.midY), to: nil)
+        list.pointer = { still }
+        list.table.point(still)
+        let before = list.table.selectedRow
+        list.table.scroll(CGPoint(x: 0, y: list.table.rowHeight * 5))
+        XCTAssertEqual(list.table.selectedRow, before)
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        XCTAssertEqual(list.table.selectedRow, before + 5)
         // Shift-Tab gets back to the search field, also after the list was opened before.
         for _ in 0..<2 {
             show(.saved)

@@ -29,7 +29,7 @@ final class NoteTable: NSTableView {
         return menuForRow?(index)
     }
 
-    /// The pointer moved, or the notes moved under it. The keyboard scrolls without calling this.
+    /// The pointer moved, or scrolling moved the notes under it. The arrow keys scroll without calling this.
     var hovered: ((Int) -> Void)?
 
     override func updateTrackingAreas() {
@@ -40,16 +40,11 @@ final class NoteTable: NSTableView {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        point(event)
+        point(event.locationInWindow)
     }
 
-    override func scrollWheel(with event: NSEvent) {
-        super.scrollWheel(with: event)
-        point(event)
-    }
-
-    private func point(_ event: NSEvent) {
-        let place = convert(event.locationInWindow, from: nil), index = row(at: place)
+    func point(_ location: CGPoint) {
+        let place = convert(location, from: nil), index = row(at: place)
         if index >= 0, visibleRect.contains(place) { hovered?(index) }
     }
 }
@@ -204,6 +199,9 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         table.action = #selector(clicked)
         table.doubleAction = #selector(doubleClicked)
         scroll.documentView = table
+        // The notes move a moment after the scroll event, so this waits until they did.
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
+                                               name: NSScrollView.didLiveScrollNotification, object: scroll)
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -309,6 +307,10 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         table.selectRowIndexes([row], byExtendingSelection: false)
         pointed = true
     }
+
+    @objc private func scrolled() { table.point(pointer()) }
+    /// Tests put the pointer where they need it.
+    lazy var pointer: () -> CGPoint = { [unowned self] in mouseLocationOutsideOfEventStream }
 
     /// The pointer moved the highlight, not a key.
     private var pointed = false
