@@ -160,8 +160,10 @@ Your notes are in `~/Library/Application Support/FloatingNotes`. To get there, c
 - Command-F searches the selected bookmark, or all notes when none is selected, including words in images. If nothing matches, it tries likely typos. Archived notes show up only in a search.
 - Command-N creates a note in the selected bookmark. Command-W saves the open note and closes the library. If saving fails, the library stays open.
 - Pop Out Note moves the same editor into a floating window. Reopening the note in the library moves it back, including unsaved edits.
-- Click the ribbon on a note to file it under one bookmark, or choose Unassigned. Use the plus button to create a bookmark. Right-click a bookmark to rename, recolor or move it, or to create one inside it.
-- After you stop typing for two seconds, Flono may suggest a bookmark based on similar saved notes. Click to accept it or wait for it to fade. Dismiss it to stop suggestions for that note.
+- Click the ribbon on a note to file it under one bookmark, or choose Unassigned. When the note has no bookmark, the ones that fit it best are at the top. Edit Bookmarks in the same menu lets you change any bookmark.
+- You can also drag a note from the list onto a bookmark, or right-click the note. The list shows each note's bookmark beside its date.
+- Use the plus button to create a bookmark. Double-click a bookmark to rename it. Right-click it to rename, recolor, move or delete it, or to create one inside it. Deleting a bookmark keeps its notes and makes them unassigned. Bookmarks inside it move up a level.
+- After you stop typing for two seconds, Flono may suggest a bookmark. It compares the note with the names of your bookmarks and the saved notes in them, and shows nothing unless one is a clear match. Click to accept it or wait for it to fade. Dismiss it to stop suggestions for that note.
 - If you used an older version: ribbons in any color but lime became bookmarks with names. Old lime notes, like new unfiled ones, are unassigned. The color filter still matches ribbon colors, including a color that several bookmarks share. Meeting recordings already in your library are kept, but this version cannot play them.
 
 </details>
@@ -187,7 +189,7 @@ A line marked Closest is not an answer. A line can also show without an answer a
 Turn on Direct Paste in Pull in the menu bar. Return then inserts the selected answer where you were typing. It needs Accessibility.
 
 - It does not paste into common terminals, or into VS Code, Cursor, Zed and JetBrains editors. Other code editors are not blocked.
-- If the original field is unavailable, press Command-C to copy the answer instead. Escape cancels.
+- Some apps do not let Flono see their text fields. Pull then shows `No field · ↩ Copy`, and Return copies the answer so you can paste it with Command-V. Escape cancels.
 - In Chrome, Brave, Edge and Arc it works only in fields on a web page. It puts the answer on the clipboard for a moment, then restores what was there unless you copied something else. Brave, Edge and Arc are handled like Chrome but have not been tested.
 
 </details>

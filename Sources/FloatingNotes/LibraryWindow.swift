@@ -18,6 +18,14 @@ private final class BookmarkOutline: NSOutlineView {
     }
 }
 
+private final class NotesTable: NSTableView {
+    var menuForRow: ((Int) -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        menuForRow?(row(at: convert(event.locationInWindow, from: nil)))
+    }
+}
+
 private final class LibraryPanes: NSView {
     let preferredWidths: [CGFloat] = [220, 300, 0]
 
@@ -48,7 +56,13 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
     var onSelect: ((UUID?) -> Void)?
     var onNew: ((UUID?) -> Void)?
     var onPopOut: (() -> Void)?
-    var onBookmarkMenu: ((UUID?) -> NSMenu)?
+    var onBookmarkMenu: ((UUID) -> NSMenu)?
+    var onNewBookmark: (() -> Void)?
+    var onRenameBookmark: ((UUID) -> Void)?
+    var onNoteMenu: ((Note) -> NSMenu?)?
+    /// A note was dropped on a bookmark.
+    var onFile: ((_ note: UUID, _ bookmark: UUID) -> Void)?
+    static let noteType = NSPasteboard.PasteboardType("com.zaidbrk.FloatingNotes.note")
     var onClose: (() -> Void)?
     var didFocus: (() -> Void)?
     var canClose: (() -> Bool)?
@@ -63,7 +77,7 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
     private let panes = LibraryPanes()
     private let bookmarkPane = NSView(), notesPane = NSView(), editorPane = NSView()
     private let outline = BookmarkOutline()
-    private let table = NSTableView()
+    private let table = NotesTable()
     let search = NSSearchField()
     private let notesHeading = NSTextField(labelWithString: "All Notes")
     private let emptyNotes = NSTextField(labelWithString: "No notes")
@@ -232,7 +246,7 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
 
     private func buildBookmarks() {
         let add = NSButton()
-        configure(add, symbol: "plus", label: "New Bookmark", action: #selector(newBookmark(_:)))
+        configure(add, symbol: "plus", label: "New Bookmark", action: #selector(newBookmark))
         let label = heading("Bookmarks")
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let controls = header([label, add], in: bookmarkPane)
@@ -246,6 +260,9 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
                   let id = row.id else { return nil }
             return self.onBookmarkMenu?(id)
         }
+        outline.target = self
+        outline.doubleAction = #selector(renameClicked)
+        outline.registerForDraggedTypes([Self.noteType])
         _ = setup(outline, in: bookmarkPane, below: controls)
         addRule(to: bookmarkPane)
     }
@@ -271,6 +288,10 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
         table.setAccessibilityLabel("Notes")
         table.dataSource = self
         table.delegate = self
+        table.menuForRow = { [weak self] row in
+            guard let self, self.visibleNotes.indices.contains(row) else { return nil }
+            return self.onNoteMenu?(self.visibleNotes[row])
+        }
         let scroll = setup(table, in: notesPane, below: search)
         centered(emptyNotes, in: notesPane, relativeTo: scroll)
         addRule(to: notesPane)
@@ -305,8 +326,11 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
         panes.needsLayout = true
     }
 
-    @objc private func newBookmark(_ sender: NSButton) {
-        onBookmarkMenu?(nil).popUp(positioning: nil, at: CGPoint(x: 0, y: sender.bounds.height), in: sender)
+    @objc private func newBookmark() { onNewBookmark?() }
+
+    @objc private func renameClicked() {
+        guard outline.clickedRow >= 0, let id = (outline.item(atRow: outline.clickedRow) as? BookmarkRow)?.id else { return }
+        onRenameBookmark?(id)
     }
 
     private func revealEditor() {
@@ -466,7 +490,29 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
         filterNotes(selected: selectedNoteID, notify: true)
     }
 
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
+                     proposedChildIndex index: Int) -> NSDragOperation {
+        index == NSOutlineViewDropOnItemIndex && (item as? BookmarkRow)?.id != nil && draggedNote(info) != nil ? .move : []
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        guard let id = (item as? BookmarkRow)?.id, let note = draggedNote(info) else { return false }
+        onFile?(note, id)
+        return true
+    }
+
+    private func draggedNote(_ info: NSDraggingInfo) -> UUID? {
+        info.draggingPasteboard.string(forType: Self.noteType).flatMap(UUID.init)
+    }
+
     // MARK: Notes
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard visibleNotes.indices.contains(row) else { return nil }
+        let item = NSPasteboardItem()
+        item.setString(visibleNotes[row].id.uuidString, forType: Self.noteType)
+        return item
+    }
 
     func numberOfRows(in tableView: NSTableView) -> Int { visibleNotes.count }
 
@@ -485,7 +531,10 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
         title.font = .systemFont(ofSize: 14, weight: .semibold)
         title.lineBreakMode = .byTruncatingTail
         cell.textField = title
-        let date = NSTextField(labelWithString: note.modified.formatted(date: .abbreviated, time: .shortened))
+        let filed = note.bookmarkID.flatMap { bookmarkRows[$0]?.bookmark?.name }
+        let date = NSTextField(labelWithString: note.modified.formatted(date: .abbreviated, time: .shortened)
+            + (filed.map { "  " + $0 } ?? ""))
+        date.lineBreakMode = .byTruncatingTail
         date.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
         date.textColor = .secondaryLabelColor
         let preview = note.text.split(whereSeparator: \.isNewline).joined(separator: " ")
@@ -509,7 +558,8 @@ final class LibraryWindow: NSWindow, NSWindowDelegate, NSOutlineViewDataSource, 
             labels.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -10),
             labels.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             title.widthAnchor.constraint(lessThanOrEqualTo: labels.widthAnchor),
-            summary.widthAnchor.constraint(lessThanOrEqualTo: labels.widthAnchor)
+            summary.widthAnchor.constraint(lessThanOrEqualTo: labels.widthAnchor),
+            date.widthAnchor.constraint(lessThanOrEqualTo: labels.widthAnchor)
         ])
         return cell
     }
