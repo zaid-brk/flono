@@ -52,8 +52,9 @@ extension Note {
             guard let at = format?.items.first(where: { $0.id == item })?.at, at + 2 <= body.length,
                   body.substring(with: NSRange(location: at, length: 1)) == String(Mark.open.rawValue)
                     || (reminder.repeats?.next != nil && isDone(item)) else { return nil }
-            let line = body.substring(with: body.paragraphRange(for: NSRange(location: at, length: 0)))
-            let words = line.dropFirst(2).trimmingCharacters(in: .whitespacesAndNewlines)
+            let end = body.paragraphRange(for: NSRange(location: at, length: 0)).upperBound
+            let words = body.substring(with: NSRange(location: at + 2, length: max(0, end - at - 2)))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             return Due(note: id, item: item, date: reminder.due, words: words.isEmpty ? heading : words, repeats: reminder.repeats)
         }.sorted { $0.date < $1.date }
     }

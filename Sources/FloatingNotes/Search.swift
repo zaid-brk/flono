@@ -167,7 +167,7 @@ func place(of fact: Fact, _ words: [String], in string: String) -> NSRange? {
 func excerpt(of fact: Fact, isClosest: Bool = false) -> (line: String, answer: NSRange?) {
     let text = fact.line as NSString, hit = fact.isAnswer ? fact.range : nil
     let lead = (isClosest ? "Closest: " : "") + (fact.image == nil ? "" : "Image: ")
-    var start = Mark(rawValue: fact.line.first ?? " ") == nil ? 0 : min(2, text.length), cut = ""
+    var start = Mark.level(of: fact.line).map { min($0 + 2, text.length) } ?? 0, cut = ""
     if let hit, hit.location > 30 {
         let near = NSRange(location: hit.location - 24, length: 24), space = text.range(of: " ", range: near)
         start = space.location == NSNotFound ? text.rangeOfComposedCharacterSequence(at: near.location).location : space.upperBound
