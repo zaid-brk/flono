@@ -142,7 +142,7 @@ Your notes are in `~/Library/Application Support/FloatingNotes`. To get there, c
 <details>
 <summary><b>Finding notes</b></summary>
 
-- Press Command-K, or use the list button that appears when you point at a note. Type words to search titles, text and words in images. Each result shows the matching line, and opening it goes there.
+- Press Command-K, or use the list button that appears when you point at a note. Type words to search titles, text and words in images. Each result shows the matching line, and opening it goes there. The name of a note's bookmark is beside its date.
 - Flono reads images a moment after you paste them.
 - If nothing matches, the search tries likely typos.
 - Archived notes appear only when you type a search.

@@ -63,6 +63,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     /// The words in an image.
     var read: (UUID) -> String? = { _ in nil }
     var preview: (UUID) -> Data? = { _ in nil }
+    /// The name of a bookmark. Pull has no room for it.
+    var bookmarkName: (UUID) -> String? = { _ in nil }
     private let thumbnails = NSCache<NSUUID, NSImage>()
     /// Deleted notes are not in the index, so that list looks through its own notes.
     var search: ((String, [Note]) -> (rows: [Row], words: [String]))?
@@ -459,6 +461,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         return row.note.source
     }
 
+    private func filed(_ note: Note) -> String? { kind == .pull ? nil : note.bookmarkID.flatMap(bookmarkName) }
+
     private func describe(_ row: Row) -> String {
         let note = row.note
         var sourceInfo = [String]()
@@ -467,7 +471,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
             if source.link != nil { sourceInfo.append(source.openHint) }
         }
         // The answer is what was asked for, so it is heard first.
-        return ((row.answer.map { [$0] } ?? []) + [note.displayHeading, note.accent.rawValue] + (note.pinned ? ["Pinned"] : []) + (note.archived ? ["Archived"] : [])
+        return ((row.answer.map { [$0] } ?? []) + [note.displayHeading, filed(note).map { "Bookmark " + $0 } ?? note.accent.rawValue] + (note.pinned ? ["Pinned"] : []) + (note.archived ? ["Archived"] : [])
             + note.tags.map { "tag " + $0 } + [detail(note)] + sourceInfo
             + (row.answer != nil && kind != .pull ? ["Command C copies it"] : words.isEmpty ? []
                 : [row.fact.map { excerpt(of: $0, isClosest: row.isClosest).line } ?? excerpt(of: note, words, read)].compactMap { $0 })
@@ -575,6 +579,19 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         words.addAttribute(.paragraphStyle, value: cut, range: NSRange(location: 0, length: words.length))
         let name = NSTextField(labelWithAttributedString: words)
         parts.append(name)
+        if let filed = filed(note) {
+            let label = NSTextField(labelWithString: filed)
+            label.font = .systemFont(ofSize: 12)
+            label.textColor = .secondaryLabelColor
+            label.lineBreakMode = .byTruncatingTail
+            label.sizeToFit()
+            // The title goes first. A long bookmark name gets what is left, and always enough to recognize it.
+            let room = left - 22 - start - ceil(name.intrinsicContentSize.width) - 4
+            label.setFrameSize(CGSize(width: min(label.frame.width, max(room, 70)), height: label.frame.height))
+            label.setFrameOrigin(CGPoint(x: left - 10 - label.frame.width, y: middle - label.frame.height / 2))
+            left = label.frame.minX
+            parts.append(label)
+        }
         let height = name.intrinsicContentSize.height
         name.frame = CGRect(x: start, y: middle - height / 2, width: left - 12 - start, height: height)
         /// What the selected row can do, at the right end of a line.

@@ -230,4 +230,32 @@ final class BookmarkTests: XCTestCase {
         app.fileNote(closed.id, under: nil)
         XCTAssertNil(try app.store.savedNote(closed.id)?.bookmarkID)
     }
+
+    @MainActor func testNotesListNamesTheBookmark() throws {
+        _ = NSApplication.shared
+        let trips = Bookmark(name: "Trips", accent: .coral), long = Bookmark(name: String(repeating: "Very long name ", count: 9), accent: .sky)
+        let notes = [Note(text: "Lake", saved: true, bookmarkID: trips.id), Note(text: "Loose", saved: true),
+                     Note(text: "Title that has to stay readable", saved: true, bookmarkID: long.id)]
+        let list = NotesList()
+        defer { list.orderOut(nil) }
+        list.bookmarkName = { id in [trips, long].first { $0.id == id }?.name }
+        func labels(_ kind: NotesList.Kind, _ row: Int) throws -> [NSTextField] {
+            list.show(notes, kind, at: CGRect(origin: CGPoint(x: -9000, y: -9000), size: NotesList.fullSize(kind)))
+            if kind == .pull {
+                list.filter.stringValue = "lake"
+                list.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+            }
+            let table = NSTableView()
+            return try XCTUnwrap(list.tableView(table, viewFor: nil, row: row)).subviews.compactMap { $0 as? NSTextField }
+        }
+        let short = try XCTUnwrap(try labels(.saved, 0).first { $0.stringValue == "Trips" })
+        XCTAssertGreaterThanOrEqual(short.frame.width, short.fittingSize.width)
+        XCTAssertEqual(try labels(.saved, 1).count, 2)
+        let row = try labels(.saved, 2)
+        let name = try XCTUnwrap(row.first { $0.stringValue == long.name }), title = try XCTUnwrap(row.first { $0.stringValue.hasPrefix("Title") })
+        XCTAssertLessThanOrEqual(title.frame.maxX, name.frame.minX)
+        XCTAssertGreaterThan(title.frame.width, 150)
+        XCTAssertGreaterThanOrEqual(name.frame.width, 70)
+        XCTAssertFalse(try labels(.pull, 0).contains { $0.stringValue == "Trips" })
+    }
 }
