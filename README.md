@@ -146,7 +146,7 @@ Your notes are in `~/Library/Application Support/FloatingNotes`. To get there, c
 - Flono reads images a moment after you paste them.
 - If nothing matches, the search tries likely typos.
 - Archived notes appear only when you type a search.
-- Type `#school` to see only notes with that tag, or click a colored dot to see only that bookmark color.
+- Type `#school` to see only notes with that tag, or click a bookmark at the top to see only its notes, including those in bookmarks inside it. Click it again to see everything. Only bookmarks with notes in the list are there. The highlight follows the pointer.
 - Type a few words such as `cabin wifi` and the list shows the line with the answer marked. Command-C copies the answer and Return opens the note there.
 - Command-F finds within a note.
 
@@ -164,7 +164,7 @@ Your notes are in `~/Library/Application Support/FloatingNotes`. To get there, c
 - You can also drag a note from the list onto a bookmark, or right-click the note. The list shows each note's bookmark beside its date.
 - Use the plus button to create a bookmark. Double-click a bookmark to rename it. Right-click it to rename, recolor, move or delete it, or to create one inside it. Deleting a bookmark keeps its notes and makes them unassigned. Bookmarks inside it move up a level.
 - After you stop typing for two seconds, Flono may suggest a bookmark. It compares the note with the names of your bookmarks and the saved notes in them, and shows nothing unless one is a clear match. Click to accept it or wait for it to fade. Dismiss it to stop suggestions for that note.
-- If you used an older version: ribbons in any color but lime became bookmarks with names. Old lime notes, like new unfiled ones, are unassigned. The color filter still matches ribbon colors, including a color that several bookmarks share. Meeting recordings already in your library are kept, but this version cannot play them.
+- If you used an older version: ribbons in any color but lime became bookmarks with names. Old lime notes, like new unfiled ones, are unassigned. A note can have a color without a bookmark. It counts as unassigned. Meeting recordings already in your library are kept, but this version cannot play them.
 
 </details>
 

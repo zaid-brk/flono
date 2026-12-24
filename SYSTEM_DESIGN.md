@@ -29,7 +29,7 @@ Saving, showing a window and unlocking a note are separate decisions. A hidden d
 | Click another app | Panels stay visible and do not take the keyboard back. |
 | Control-Shift-C in any app | Open Quick Capture. See Capture. |
 | Option-Command-K in any app | Open Pull. See Pull. |
-| Command-K | Open the notes list with focus in search. Each note shows its bookmark name. Escape returns to the editor. |
+| Command-K | Open the notes list with focus in search. Each note shows its bookmark name, and the bookmarks on top filter the list. Escape returns to the editor. |
 | Command-F | Find within the note. In the library, search the notes. |
 
 Each panel remembers its size, position, display, stacking order and collapsed state. A new note uses the last frame. Frames that are missing or offscreen are moved to a visible display. Panels follow the user across Spaces and ordinary full-screen apps. Floating over protected system surfaces is not promised.

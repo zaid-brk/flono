@@ -495,7 +495,7 @@ final class App: NSObject, NSApplicationDelegate {
             return result
         }
         list.preview = { [weak self] in try? self?.store.image($0) }
-        list.bookmarkName = { [weak self] id in self?.bookmarks.first { $0.id == id }?.name }
+        list.bookmarks = bookmarks
         list.read = { [weak self] in self?.store.words(inImage: $0) }
         list.deleteNote = { [weak self] in self?.deleteFromList($0) }
         list.erase = { [weak self] in self?.erase($0) }

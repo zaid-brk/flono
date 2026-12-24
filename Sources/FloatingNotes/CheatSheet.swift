@@ -59,7 +59,7 @@ final class CheatSheet: FloatingPanel, NSTextFieldDelegate {
             ("\u{2318}C on an answer", "Copy it"),
             ("\u{2191} \u{2193} and Return", "Pick a note"),
             ("#school", "Only notes with that tag"),
-            ("Click a dot", "Only that bookmark color"),
+            ("Click a bookmark", "Only its notes"),
             ("Esc or \u{2318}W", "Back to the note"),
         ]),
         ("Pull", [

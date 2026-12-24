@@ -238,7 +238,7 @@ final class BookmarkTests: XCTestCase {
                      Note(text: "Title that has to stay readable", saved: true, bookmarkID: long.id)]
         let list = NotesList()
         defer { list.orderOut(nil) }
-        list.bookmarkName = { id in [trips, long].first { $0.id == id }?.name }
+        list.bookmarks = [trips, long]
         func labels(_ kind: NotesList.Kind, _ row: Int) throws -> [NSTextField] {
             list.show(notes, kind, at: CGRect(origin: CGPoint(x: -9000, y: -9000), size: NotesList.fullSize(kind)))
             if kind == .pull {
@@ -257,5 +257,72 @@ final class BookmarkTests: XCTestCase {
         XCTAssertGreaterThan(title.frame.width, 150)
         XCTAssertGreaterThanOrEqual(name.frame.width, 70)
         XCTAssertFalse(try labels(.pull, 0).contains { $0.stringValue == "Trips" })
+    }
+
+    @MainActor func testListFiltersByBookmarkAndFollowsThePointer() throws {
+        _ = NSApplication.shared
+        let home = Bookmark(name: "Home", accent: .sky), bills = Bookmark(name: "Bills", accent: .mint, parentID: home.id)
+        let old = Bookmark(name: "Old", accent: .coral)
+        let notes = [Note(text: "Rent", saved: true, bookmarkID: bills.id), Note(text: "Garden", saved: true, bookmarkID: home.id),
+                     Note(text: "Loose", saved: true, accent: .sky), Note(text: "Gone", saved: true, bookmarkID: UUID()),
+                     Note(text: "Put away", saved: true, bookmarkID: old.id, archived: true)]
+        let list = NotesList()
+        defer { list.orderOut(nil) }
+        func show(_ kind: NotesList.Kind) { list.show(notes, kind, at: CGRect(origin: CGPoint(x: -9000, y: -9000), size: NotesList.fullSize(kind))) }
+        list.bookmarks = [home, bills, old]
+        show(.saved)
+        // Old has only an archived note, which this list does not show.
+        XCTAssertEqual(list.chips.map(\.title), ["Home", "Bills", "Unassigned"])
+        func click(_ index: Int) -> [String] { list.chips[index].performClick(nil); return list.shown.map(\.text) }
+        XCTAssertEqual(click(0), ["Rent", "Garden"])
+        XCTAssertEqual(click(1), ["Rent"])
+        XCTAssertEqual(click(2), ["Loose", "Gone"])
+        XCTAssertEqual(click(2).count, 4)
+        list.table.hovered?(2)
+        XCTAssertEqual(list.table.selectedRow, 2)
+        list.table.hovered?(40)
+        XCTAssertEqual(list.table.selectedRow, 2)
+        // Scrolling moves the notes under a pointer that stays still.
+        let many = (0..<30).map { Note(text: "Note \($0)", saved: true) }
+        list.show(many, .saved, at: CGRect(origin: CGPoint(x: -9000, y: -9000), size: NotesList.fullSize(.saved)))
+        let scroll = try XCTUnwrap(list.table.enclosingScrollView)
+        let still = scroll.convert(CGPoint(x: 60, y: scroll.bounds.midY), to: nil)
+        list.pointer = { still }
+        list.table.point(still)
+        let before = list.table.selectedRow
+        list.table.scroll(CGPoint(x: 0, y: list.table.rowHeight * 5))
+        XCTAssertEqual(list.table.selectedRow, before)
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        XCTAssertEqual(list.table.selectedRow, before + 5)
+        // Shift-Tab gets back to the search field, also after the list was opened before.
+        for _ in 0..<2 {
+            show(.saved)
+            XCTAssertTrue(list.makeFirstResponder(list.chips[1]))
+            list.selectPreviousKeyView(nil)
+            XCTAssertTrue(list.firstResponder === list.chips[0])
+            list.selectPreviousKeyView(nil)
+            XCTAssertNotNil(list.filter.currentEditor())
+        }
+        // Answers that come late still show after the pointer moved the highlight, but not after a key did.
+        var searches = 0
+        list.search = { searches += 1; return (matching($1, $0).map { Row(note: $0) }, []) }
+        list.filter.stringValue = "o"
+        list.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        XCTAssertGreaterThan(list.shown.count, 1)
+        list.table.hovered?(1)
+        list.searchAgain()
+        XCTAssertEqual(searches, 2)
+        _ = list.control(list.filter, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:)))
+        list.searchAgain()
+        XCTAssertEqual(searches, 2)
+        list.search = nil
+        // Buttons act on the selected row here, so the pointer must not change it on the way.
+        show(.deleted)
+        XCTAssertTrue(list.chips.isEmpty)
+        list.table.hovered?(2)
+        XCTAssertEqual(list.table.selectedRow, 0)
+        list.bookmarks = []
+        show(.saved)
+        XCTAssertTrue(list.chips.isEmpty)
     }
 }
