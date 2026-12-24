@@ -194,37 +194,66 @@ class TabButton: NSButton {
     }
 }
 
-/// One bookmark color. On, it has a ring around it.
-final class Dot: TabButton {
-    let accent: Accent
+/// Lays out from the top, like text.
+final class Upright: NSView {
+    override var isFlipped: Bool { true }
+}
 
-    init(_ accent: Accent) {
-        self.accent = accent
+/// A bookmark to filter by, with its color and name. On, it is filled.
+final class Chip: TabButton {
+    /// The bookmarks it stands for. None for the notes without one.
+    let bookmarks: Set<UUID>
+    private let color: NSColor?
+
+    init(_ name: String, _ color: NSColor?, _ bookmarks: Set<UUID>) {
+        self.bookmarks = bookmarks
+        self.color = color
         super.init(frame: .zero)
         setButtonType(.pushOnPushOff)
-        title = ""
-        toolTip = accent.rawValue + " notes"
-        setAccessibilityLabel(accent.rawValue + " notes")
+        title = name
+        toolTip = name
+        setAccessibilityLabel(name + " notes")
+        let width = ceil((name as NSString).size(withAttributes: [.font: Self.words]).width)
+        setFrameSize(CGSize(width: min(width, 150) + 32, height: 24))
     }
     required init?(coder: NSCoder) { fatalError("Not used") }
+
+    private static let words = NSFont.systemFont(ofSize: 12)
 
     // Over the blur, buttons are blended with what is behind them, which washes the color out.
     override var allowsVibrancy: Bool { false }
 
-    private func circle(_ radius: CGFloat) -> NSBezierPath {
-        NSBezierPath(ovalIn: CGRect(x: bounds.midX - radius, y: bounds.midY - radius, width: radius * 2, height: radius * 2))
+    override func becomeFirstResponder() -> Bool {
+        scrollToVisible(bounds)
+        return super.becomeFirstResponder()
     }
+
+    private var pill: NSBezierPath { NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1), xRadius: 11, yRadius: 11) }
+
     override func draw(_ dirtyRect: NSRect) {
-        accent.color.setFill()
-        circle(5).fill()
-        guard state == .on else { return }
-        NSColor.labelColor.setStroke()
-        let ring = circle(8)
-        ring.lineWidth = 1.5
-        ring.stroke()
+        if state == .on {
+            NSColor.labelColor.withAlphaComponent(0.18).setFill()
+            pill.fill()
+        }
+        let dot = NSBezierPath(ovalIn: CGRect(x: 7, y: bounds.midY - 5, width: 10, height: 10).insetBy(dx: color == nil ? 0.75 : 0, dy: color == nil ? 0.75 : 0))
+        if let color {
+            color.setFill()
+            dot.fill()
+        } else {
+            NSColor.secondaryLabelColor.setStroke()
+            dot.lineWidth = 1.5
+            dot.stroke()
+        }
+        let cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = .byTruncatingTail
+        let name = NSAttributedString(string: title, attributes: [
+            .font: Self.words, .foregroundColor: state == .on ? NSColor.labelColor : .secondaryLabelColor, .paragraphStyle: cut])
+        let height = ceil(name.size().height)
+        name.draw(with: CGRect(x: 22, y: bounds.midY - height / 2, width: bounds.width - 29, height: height),
+                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
     override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { circle(10).fill() }
+    override func drawFocusRingMask() { pill.fill() }
 }
 
 /// Invisible until the pointer is over the note or the button has keyboard focus.

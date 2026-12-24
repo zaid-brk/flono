@@ -146,7 +146,7 @@ Your notes are in `~/Library/Application Support/FloatingNotes`. To get there, c
 - Flono reads images a moment after you paste them.
 - If nothing matches, the search tries likely typos.
 - Archived notes appear only when you type a search.
-- Type `#school` to see only notes with that tag, or click a colored dot to see only that bookmark color.
+- Type `#school` to see only notes with that tag, or click a bookmark at the top to see only its notes, including those in bookmarks inside it. Click it again to see everything. Only bookmarks with notes in the list are there. The highlight follows the pointer.
 - Type a few words such as `cabin wifi` and the list shows the line with the answer marked. Command-C copies the answer and Return opens the note there.
 - Command-F finds within a note.
 

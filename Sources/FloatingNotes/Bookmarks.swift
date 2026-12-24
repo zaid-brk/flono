@@ -42,6 +42,15 @@ struct Bookmark: Identifiable, Codable, Equatable {
         return result
     }
 
+    /// A bookmark and every bookmark inside it.
+    static func inside(_ id: UUID, _ bookmarks: [Bookmark]) -> Set<UUID> {
+        var found: Set<UUID> = [id], next = [id]
+        while let parent = next.popLast() {
+            for child in bookmarks where child.parentID == parent && found.insert(child.id).inserted { next.append(child.id) }
+        }
+        return found
+    }
+
     /// The list without one bookmark. Those inside it move up a level.
     static func removing(_ id: UUID, from bookmarks: [Bookmark]) -> [Bookmark] {
         let parent = bookmarks.first { $0.id == id }?.parentID

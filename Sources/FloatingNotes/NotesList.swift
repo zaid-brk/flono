@@ -28,6 +28,30 @@ final class NoteTable: NSTableView {
         let index = row(at: convert(event.locationInWindow, from: nil))
         return menuForRow?(index)
     }
+
+    /// The pointer moved, or the notes moved under it. The keyboard scrolls without calling this.
+    var hovered: ((Int) -> Void)?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        point(event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        super.scrollWheel(with: event)
+        point(event)
+    }
+
+    private func point(_ event: NSEvent) {
+        let place = convert(event.locationInWindow, from: nil), index = row(at: place)
+        if index >= 0, visibleRect.contains(place) { hovered?(index) }
+    }
 }
 
 final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
@@ -41,17 +65,19 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     private static let bottom: CGFloat = 8
     private static let maxRows = 8
     private static let footer: CGFloat = 36
-    private static let dotRow: CGFloat = 30
+    /// The bookmarks to filter by. After three lines they scroll.
+    private static let chipRow: CGFloat = 26, chipRows = 3
 
     static func fullSize(_ kind: Kind) -> CGSize {
         CGSize(width: kind == .pull ? 440 : 360,
-               height: top + row * CGFloat(maxRows) + bottom + (kind == .deleted ? footer : kind == .pull ? 0 : dotRow))
+               height: top + row * CGFloat(maxRows) + bottom + (kind == .deleted ? footer : kind == .pull ? 0 : chipRow * CGFloat(chipRows) + 6))
     }
 
     let filter = NSTextField()
     let table = NoteTable()
     let emptyLabel = NSTextField(labelWithString: "")
-    let dots = Accent.allCases.map(Dot.init)
+    private(set) var chips = [Chip]()
+    private let chipScroll = NSScrollView()
     let restoreButton = TabButton(), eraseButton = TabButton(), emptyButton = TabButton()
     private let scroll = NSScrollView(), line = NSBox()
     private var all = [Note]()
@@ -63,13 +89,12 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     /// The words in an image.
     var read: (UUID) -> String? = { _ in nil }
     var preview: (UUID) -> Data? = { _ in nil }
-    /// The name of a bookmark. Pull has no room for it.
-    var bookmarkName: (UUID) -> String? = { _ in nil }
+    var bookmarks = [Bookmark]()
     private let thumbnails = NSCache<NSUUID, NSImage>()
     /// Deleted notes are not in the index, so that list looks through its own notes.
     var search: ((String, [Note]) -> (rows: [Row], words: [String]))?
     var trash: Bool { kind == .deleted }
-    private var hasDots: Bool { kind == .saved || kind == .archived }
+    private var filters: Bool { kind == .saved || kind == .archived }
     var choose: ((Row) -> Void)?
     /// Tests use their own, so they never touch the clipboard.
     var stillCurrent: ((Row) -> Bool)?
@@ -138,6 +163,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
             surface.addSubview(button)
         }
         table.menuForRow = { [weak self] in self?.contextMenu(for: $0) }
+        table.hovered = { [weak self] in self?.point(at: $0) }
         let bounds = surface.bounds
         filter.isBordered = false
         filter.drawsBackground = false
@@ -156,15 +182,12 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         line.autoresizingMask = [.minYMargin, .width]
         surface.addSubview(line)
 
-        for (index, dot) in dots.enumerated() {
-            dot.target = self
-            dot.action = #selector(dotPressed)
-            // The first one lines up with the bookmarks below it.
-            dot.frame = CGRect(x: 10 + CGFloat(index) * 26, y: bounds.height - 75, width: 24, height: 24)
-            dot.autoresizingMask = [.minYMargin]
-            dot.nextKeyView = index + 1 < dots.count ? dots[index + 1] : filter
-            surface.addSubview(dot)
-        }
+        chipScroll.drawsBackground = false
+        chipScroll.hasVerticalScroller = true
+        chipScroll.autohidesScrollers = true
+        chipScroll.scrollerStyle = .overlay
+        chipScroll.documentView = Upright()
+        surface.addSubview(chipScroll)
 
         table.addTableColumn(NSTableColumn(identifier: .init("note")))
         table.headerView = nil
@@ -222,8 +245,8 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         filter.setAccessibilityLabel(hint)
         table.setAccessibilityLabel(label)
         filter.stringValue = ""
-        dots.forEach { $0.state = .off; $0.isHidden = !hasDots }
         setFrame(frame, display: false)
+        layChips()
         refresh()
         makeKeyAndOrderFront(nil)
         makeFirstResponder(filter)
@@ -235,9 +258,52 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
 
     func controlTextDidChange(_ notification: Notification) { refresh() }
 
-    @objc private func dotPressed(_ dot: Dot) {
-        for other in dots where other !== dot { other.state = .off }
+    /// The bookmark a note counts under. One that is gone counts as none.
+    private func bookmark(of note: Note) -> UUID? { note.bookmarkID.flatMap { id in bookmarks.contains { $0.id == id } ? id : nil } }
+
+    /// One for each bookmark with notes in this list, its own or in bookmarks inside it, in the order of the library.
+    private func layChips() {
+        chips.forEach { $0.removeFromSuperview() }
+        chips = []
+        guard filters, let board = chipScroll.documentView else { return }
+        // Archived notes show up here only in a search.
+        let used = all.filter { kind != .saved || !$0.archived }.map(bookmark)
+        let filed = Set(used.compactMap { $0 })
+        for (item, _) in Bookmark.tree(bookmarks) {
+            let inside = Bookmark.inside(item.id, bookmarks)
+            if !inside.isDisjoint(with: filed) { chips.append(Chip(item.name, item.accent.color, inside)) }
+        }
+        if !chips.isEmpty, used.contains(nil) { chips.append(Chip("Unassigned", nil, [])) }
+        // The first dot lines up with the ribbons below it.
+        var x: CGFloat = 10, y: CGFloat = 0
+        for (index, chip) in chips.enumerated() {
+            if x > 10, x + chip.frame.width > surface.bounds.width - 10 { x = 10; y += Self.chipRow }
+            chip.setFrameOrigin(CGPoint(x: x, y: y))
+            x = chip.frame.maxX + 4
+            chip.target = self
+            chip.action = #selector(chipPressed)
+            chip.nextKeyView = index + 1 < chips.count ? chips[index + 1] : filter
+            board.addSubview(chip)
+        }
+        board.setFrameSize(CGSize(width: surface.bounds.width, height: chips.isEmpty ? 0 : y + Self.chipRow))
+        board.scroll(.zero)
+    }
+
+    private var chipSpace: CGFloat {
+        guard let last = chips.last else { return 0 }
+        return min(last.frame.minY + Self.chipRow, Self.chipRow * CGFloat(Self.chipRows))
+    }
+
+    @objc private func chipPressed(_ chip: Chip) {
+        for other in chips where other !== chip { other.state = .off }
         refresh()
+    }
+
+    /// The highlight follows the pointer. In the other lists, buttons below act on the selected row, and it would
+    /// change on the way to them.
+    private func point(at row: Int) {
+        guard filters, row != table.selectedRow, rows.indices.contains(row) else { return }
+        table.selectRowIndexes([row], byExtendingSelection: false)
     }
 
     /// Answers can come a moment after the list opens. The selection stays at the top only if it was there.
@@ -264,14 +330,17 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
     }
 
     private func refresh() {
-        let color = dots.first { $0.state == .on }?.accent
+        let chosen = chips.first { $0.state == .on }
         let searching = !filter.stringValue.allSatisfy(\.isWhitespace)
         // Before the search, which gives only a few answers.
-        let colored = all.filter { color == nil || $0.accent == color }
-        let found = trash ? nil : search?(filter.stringValue, colored)
+        let scoped = all.filter { note in
+            guard let chosen else { return true }
+            return bookmark(of: note).map(chosen.bookmarks.contains) ?? chosen.bookmarks.isEmpty
+        }
+        let found = trash ? nil : search?(filter.stringValue, scoped)
         words = found?.words ?? []
         table.rowHeight = words.isEmpty && kind != .pull ? Self.row : Self.tallRow
-        rows = kind == .pull && !searching ? [] : (found?.rows ?? matching(colored, filter.stringValue).map { Row(note: $0) })
+        rows = kind == .pull && !searching ? [] : (found?.rows ?? matching(scoped, filter.stringValue).map { Row(note: $0) })
             .filter { kind != .saved || searching || !$0.note.archived }
         table.reloadData()
         emptyLabel.stringValue = if all.isEmpty {
@@ -280,7 +349,7 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
             case .archived: "Nothing archived"
             case .deleted: "Nothing deleted"
             }
-        } else { searching || color != nil ? "No matches" : "Only archived notes" }
+        } else { searching || chosen != nil ? "No matches" : "Only archived notes" }
         // Pull waits for a question with nothing but its field.
         let offer = kind == .pull && !searching && offerFolder
         folderButton.isHidden = !offer
@@ -300,9 +369,11 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         if teaching { updateTeaching(rows.first) }
         let below = Self.bottom + (buttons || teaching ? Self.footer : 0)
         let tall = min(max(rows.map(height).reduce(0, +), Self.row), Self.row * CGFloat(Self.maxRows))
-        let height = waits ? (offer ? 84 : 46) : Self.top + (hasDots ? Self.dotRow : 0) + tall + below
+        let height = waits ? (offer ? 84 : 46) : Self.top + (chips.isEmpty ? 0 : chipSpace + 4) + tall + below
         setFrame(CGRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height), display: true)
         scroll.frame = CGRect(x: 0, y: below, width: frame.width, height: tall)
+        chipScroll.isHidden = chips.isEmpty
+        chipScroll.frame = CGRect(x: 0, y: height - Self.top - chipSpace, width: frame.width, height: chipSpace)
         emptyLabel.setFrameOrigin(CGPoint(x: 18, y: below + 8))
         invalidateShadow()
         if !shown.isEmpty { select(0) } else if !waits { announce(emptyLabel.stringValue) }
@@ -351,12 +422,12 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
             } else if !copyAnswer() { NSSound.beep() }
         case #selector(cancelOperation): cancel?()
         case #selector(insertTab):
-            if hasDots { makeFirstResponder(dots[0]) }
+            if let first = chips.first { makeFirstResponder(first) }
             else if !addAnswer.isHidden { makeFirstResponder(addAnswer) }
             else if !folderButton.isHidden { makeFirstResponder(folderButton) }
             else if trash, !restoreButton.isHidden { makeFirstResponder(shown.isEmpty ? emptyButton : restoreButton) }
         case #selector(insertBacktab):
-            if hasDots { makeFirstResponder(dots.last) }
+            if let last = chips.last { makeFirstResponder(last) }
             else if trash, !emptyButton.isHidden { makeFirstResponder(emptyButton) }
         default: return false
         }
@@ -461,7 +532,10 @@ final class NotesList: FloatingPanel, NSTextFieldDelegate, NSTableViewDataSource
         return row.note.source
     }
 
-    private func filed(_ note: Note) -> String? { kind == .pull ? nil : note.bookmarkID.flatMap(bookmarkName) }
+    /// The name of a note's bookmark. Pull has no room for it.
+    private func filed(_ note: Note) -> String? {
+        kind == .pull ? nil : bookmarks.first { $0.id == note.bookmarkID }?.name
+    }
 
     private func describe(_ row: Row) -> String {
         let note = row.note

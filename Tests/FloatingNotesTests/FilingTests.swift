@@ -96,8 +96,6 @@ final class FilingTests: XCTestCase {
         app.showList()
         XCTAssertEqual(titles(app), ["Plain"])
         XCTAssertEqual(recent(app), ["Plain"])
-        app.list.dots[0].performClick(nil)
-        XCTAssertEqual(titles(app), ["Plain"])
         app.list.filter.currentEditor()?.insertText("put")
         XCTAssertEqual(titles(app), ["Put away"])
     }
@@ -110,7 +108,9 @@ final class FilingTests: XCTestCase {
         try choose("Archived", in: menu.items)
         XCTAssertEqual(titles(app), ["Newer", "Older"])
         XCTAssertTrue(app.list.restoreButton.isHidden)
-        try XCTUnwrap(app.list.dots.first { $0.accent == .sky }).performClick(nil)
+        // Without bookmarks there is nothing to filter by.
+        XCTAssertTrue(app.list.chips.isEmpty)
+        app.list.filter.currentEditor()?.insertText("older")
         XCTAssertEqual(titles(app), ["Older"])
         app.list.filter.currentEditor()?.doCommand(by: #selector(NSResponder.insertNewline))
         let opened = try XCTUnwrap(app.panels.last)
@@ -141,32 +141,40 @@ final class FilingTests: XCTestCase {
         XCTAssertEqual(sqlite3_exec(db, "ROLLBACK", nil, nil, nil), SQLITE_OK)
     }
 
-    @MainActor func testDotsFilterByColorAndClearOnASecondClick() throws {
-        let app = try launch([note("Lime", age: 1), note("Sky", age: 2, accent: .sky), note("Sky two", age: 3, accent: .sky)])
+    @MainActor func testBookmarksFilterAndClearOnASecondClick() throws {
+        let sky = Bookmark(name: "Travel", accent: .sky), honey = Bookmark(name: "Home", accent: .honey)
+        func filed(_ note: Note, _ item: Bookmark) -> Note { var note = note; note.bookmarkID = item.id; return note }
+        let app = try launch([note("Loose", age: 1, accent: .sky), filed(note("Trip", age: 2), sky), filed(note("Trip two", age: 3), sky),
+                              filed(note("Rent", age: 4), honey)])
+        app.saveBookmarks([sky, honey, Bookmark(name: "Empty", accent: .mint)])
         app.showList()
-        let sky = try XCTUnwrap(app.list.dots.first { $0.accent == .sky })
-        let honey = try XCTUnwrap(app.list.dots.first { $0.accent == .honey })
-        sky.performClick(nil)
-        XCTAssertEqual(titles(app), ["Sky", "Sky two"])
+        XCTAssertEqual(app.list.chips.map(\.title), ["Home", "Travel", "Unassigned"])
+        let (home, travel, loose) = (app.list.chips[0], app.list.chips[1], app.list.chips[2])
+        travel.performClick(nil)
+        XCTAssertEqual(titles(app), ["Trip", "Trip two"])
         app.list.filter.currentEditor()?.insertText("two")
-        XCTAssertEqual(titles(app), ["Sky two"])
-        honey.performClick(nil)
-        XCTAssertEqual(sky.state, .off)
+        XCTAssertEqual(titles(app), ["Trip two"])
+        home.performClick(nil)
+        XCTAssertEqual(travel.state, .off)
         XCTAssertEqual(app.list.emptyLabel.stringValue, "No matches")
-        honey.performClick(nil)
-        XCTAssertEqual(titles(app), ["Sky two"])
-        sky.performClick(nil)
+        home.performClick(nil)
+        XCTAssertEqual(titles(app), ["Trip two"])
         app.showList()
-        XCTAssertEqual(titles(app).count, 3)
-        // Tab goes through the dots and back to the filter.
+        XCTAssertEqual(titles(app).count, 4)
+        // By bookmark, whatever color the note has.
+        app.list.chips[2].performClick(nil)
+        XCTAssertEqual(titles(app), ["Loose"])
+        XCTAssertNotEqual(loose, app.list.chips[2])
+        // Tab goes through them and back to the filter.
+        app.showList()
         app.list.filter.currentEditor()?.doCommand(by: #selector(NSResponder.insertTab))
-        for dot in app.list.dots {
-            XCTAssertTrue(app.list.firstResponder === dot)
+        for chip in app.list.chips {
+            XCTAssertTrue(app.list.firstResponder === chip)
             app.list.selectNextKeyView(nil)
         }
         XCTAssertNotNil(app.list.filter.currentEditor())
         app.showDeleted()
-        XCTAssertTrue(app.list.dots.allSatisfy(\.isHidden))
+        XCTAssertTrue(app.list.chips.isEmpty)
     }
 
     @MainActor func testResultOpensAtItsMatchAndKeepsTheDraft() throws {
